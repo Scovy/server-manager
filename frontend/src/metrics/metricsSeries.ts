@@ -290,14 +290,21 @@ export function mergeNetworkBuckets(
   });
 }
 
-/** Adaptive human-readable rate, e.g. `812 B/s`, `2.4 MB/s`, `1.1 GB/s`. */
-export function formatRate(bytesPerSec: number): string {
-  if (bytesPerSec < 1024) return `${bytesPerSec < 10 ? bytesPerSec.toFixed(1) : bytesPerSec.toFixed(0)} B/s`;
+/** Fixed-decimal number formatter; defaults to today's toFixed output. */
+type NumFmt = (n: number, fractionDigits?: number) => string;
+const fixedToFixed: NumFmt = (n, fractionDigits = 0) => n.toFixed(fractionDigits);
+
+/** Adaptive human-readable rate, e.g. `812 B/s`, `2.4 MB/s`, `1.1 GB/s`.
+ * `fmt` formats the numeric part — pass the active language's formatter
+ * for `2,0 KB/s` (pl) instead of `2.0 KB/s` (en/undefined). Zero-digit
+ * formatting already rounds; no pre-rounding needed. */
+export function formatRate(bytesPerSec: number, fmt: NumFmt = fixedToFixed): string {
+  if (bytesPerSec < 1024) return `${fmt(bytesPerSec, bytesPerSec < 10 ? 1 : 0)} B/s`;
   const kb = bytesPerSec / 1024;
-  if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : kb.toFixed(0)} KB/s`;
+  if (kb < 1024) return `${fmt(kb, kb < 10 ? 1 : 0)} KB/s`;
   const mb = kb / 1024;
-  if (mb < 1024) return `${mb < 10 ? mb.toFixed(1) : mb.toFixed(0)} MB/s`;
-  return `${(mb / 1024).toFixed(1)} GB/s`;
+  if (mb < 1024) return `${fmt(mb, mb < 10 ? 1 : 0)} MB/s`;
+  return `${fmt(mb / 1024, 1)} GB/s`;
 }
 
 /**

@@ -1,0 +1,171 @@
+/* ── Auth shell — municipal service-bulletin entry ────────────── */
+.auth {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(22rem, 44fr) minmax(0, 56fr);
+}
+
+/* Identity panel — petrol bulletin letterhead on the rail token */
+.auth__panel {
+  --on-rail-rule: color-mix(in srgb, var(--color-rail-ink) 18%, transparent);
+  background: var(--color-rail);
+  color: var(--color-rail-ink);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xl);
+  padding: clamp(1.5rem, 4vw, 3rem);
+}
+
+.auth__wordmark {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.auth__wordmark-text {
+  font-size: var(--text-lg);
+  font-weight: 700;
+}
+
+.auth__panel-body {
+  margin: auto 0;
+  display: grid;
+  gap: var(--space-lg);
+  max-width: 34ch;
+}
+
+.auth__lead {
+  font-size: var(--text-lg);
+  line-height: 1.55;
+}
+
+.auth__points {
+  list-style: none;
+  display: grid;
+}
+
+.auth__points li {
+  padding: var(--space-sm) 0;
+  border-top: 1px solid var(--on-rail-rule);
+  color: var(--color-rail-ink-muted);
+  font-size: var(--text-sm);
+}
+
+.auth__points li:last-child {
+  border-bottom: 1px solid var(--on-rail-rule);
+}
+
+.auth__panel-meta {
+  margin-top: auto;
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--on-rail-rule);
+  color: var(--color-rail-ink-muted);
+  font-size: var(--text-xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Paper column — the form on white paper */
+.auth__paper {
+  display: grid;
+  place-items: center;
+  padding: clamp(1.25rem, 5vw, 4rem);
+  background: var(--color-bg-card);
+  border-left: 1px solid var(--color-border);
+}
+
+.auth__form-col {
+  width: 100%;
+  max-width: 26rem;
+  display: grid;
+  gap: var(--space-lg);
+}
+
+.auth__head {
+  display: grid;
+  gap: var(--space-xs);
+  margin-bottom: calc(-1 * var(--space-sm));
+}
+
+.auth__title {
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.auth__subtitle {
+  color: var(--color-text-secondary);
+  font-size: var(--text-base);
+}
+
+.auth__form-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding-top: var(--space-lg);
+  border-top: 1px solid var(--color-border);
+}
+
+/* Form vocabulary shared by the auth pages */
+.auth-form {
+  display: grid;
+  gap: var(--space-lg);
+}
+
+.auth-field {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.auth-submit {
+  width: 100%;
+  padding: var(--space-md);
+  font-size: var(--text-base);
+  margin-top: var(--space-xs);
+}
+
+/* Mobile — compact in-flow masthead above the paper form. The panel row
+   is content-sized and the paper row takes the rest, so any unused space
+   falls below the form instead of stretching the controls apart. */
+@media (max-width: 900px) {
+  .auth {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+
+  .auth__panel {
+    gap: var(--space-sm);
+    padding: var(--space-md) var(--space-lg);
+  }
+
+  .auth__panel-body {
+    margin: 0;
+    max-width: none;
+  }
+
+  .auth__lead {
+    font-size: var(--text-sm);
+    color: var(--color-rail-ink-muted);
+  }
+
+  .auth__points,
+  .auth__panel-meta {
+    display: none;
+  }
+
+  .auth__paper {
+    border-left: none;
+    border-top: 1px solid var(--color-border);
+    padding: var(--space-lg) var(--space-md) var(--space-2xl);
+    place-items: start center;
+  }
+
+  .auth__form-col {
+    max-width: 24rem;
+    gap: var(--space-md);
+  }
+
+  .auth-form {
+    gap: var(--space-md);
+  }
+}

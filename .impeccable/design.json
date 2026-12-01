@@ -1,0 +1,494 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-24T00:56:52.030Z",
+  "title": "Design System: Homelab Dashboard",
+  "extensions": {
+    "colorMeta": {
+      "paper-ground": {
+        "role": "neutral",
+        "displayName": "Cold Paper Ground",
+        "canonical": "#eaf0f2",
+        "tonalRamp": [
+          "#21292b",
+          "#36454a",
+          "#4d6770",
+          "#638e9c",
+          "#8cabb5",
+          "#b4c5cb",
+          "#d3dcdf",
+          "#f1f3f4"
+        ]
+      },
+      "quiet-surface": {
+        "role": "neutral",
+        "displayName": "Quiet Surface",
+        "canonical": "#f9fbfb",
+        "tonalRamp": [
+          "#222a2a",
+          "#374848",
+          "#4f6d6d",
+          "#679898",
+          "#8fb2b2",
+          "#b5c9c9",
+          "#d4dede",
+          "#f1f4f4"
+        ]
+      },
+      "paper-sheet": {
+        "role": "neutral",
+        "displayName": "Paper Sheet",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#262626",
+          "#404040",
+          "#5e5e5e",
+          "#808080",
+          "#a1a1a1",
+          "#bfbfbf",
+          "#d9d9d9",
+          "#f2f2f2"
+        ]
+      },
+      "hover-tint": {
+        "role": "neutral",
+        "displayName": "Hover Tint",
+        "canonical": "#dfe9ec",
+        "tonalRamp": [
+          "#21292c",
+          "#35464b",
+          "#4b6972",
+          "#61909e",
+          "#8bacb7",
+          "#b3c6cc",
+          "#d2dcdf",
+          "#f0f3f4"
+        ]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline Rule",
+        "canonical": "#cddadd",
+        "tonalRamp": [
+          "#22292a",
+          "#384548",
+          "#50676d",
+          "#698e96",
+          "#90abb1",
+          "#b6c5c9",
+          "#d4dcde",
+          "#f1f3f4"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Bulletin Ink",
+        "canonical": "#172d35",
+        "tonalRamp": [
+          "#1e2a2f",
+          "#2f4851",
+          "#416c7c",
+          "#5096af",
+          "#7fb0c3",
+          "#acc8d3",
+          "#cfdde3",
+          "#eff4f5"
+        ]
+      },
+      "muted-ink": {
+        "role": "neutral",
+        "displayName": "Muted Ink",
+        "canonical": "#49616a",
+        "tonalRamp": [
+          "#22282a",
+          "#384348",
+          "#50656c",
+          "#698a96",
+          "#91a8b0",
+          "#b6c3c8",
+          "#d4dbdd",
+          "#f1f3f4"
+        ]
+      },
+      "faint-ink": {
+        "role": "neutral",
+        "displayName": "Faint Ink",
+        "canonical": "#546b73",
+        "tonalRamp": [
+          "#23282a",
+          "#394346",
+          "#53646a",
+          "#6d8992",
+          "#93a7ae",
+          "#b8c3c7",
+          "#d5dbdd",
+          "#f1f3f3"
+        ]
+      },
+      "acting-teal": {
+        "role": "primary",
+        "displayName": "Acting Teal",
+        "canonical": "#006961",
+        "tonalRamp": [
+          "#113c38",
+          "#156a64",
+          "#13aa9e",
+          "#07f8e6",
+          "#4bf7ea",
+          "#8ef1e9",
+          "#bff2ee",
+          "#ebf9f8"
+        ]
+      },
+      "acting-teal-deep": {
+        "role": "primary",
+        "displayName": "Deep Acting Teal",
+        "canonical": "#004f49",
+        "tonalRamp": [
+          "#113c38",
+          "#156a64",
+          "#13aa9e",
+          "#07f8e6",
+          "#4bf7ea",
+          "#8ef1e9",
+          "#bff2ee",
+          "#ebf9f8"
+        ]
+      },
+      "confirmed-green": {
+        "role": "success",
+        "displayName": "Confirmed Green",
+        "canonical": "#065f46",
+        "tonalRamp": [
+          "#14392e",
+          "#1a6550",
+          "#1ca17b",
+          "#15eaae",
+          "#55ecc2",
+          "#94ebd2",
+          "#c2efe3",
+          "#ecf8f5"
+        ]
+      },
+      "rust-amber": {
+        "role": "warning",
+        "displayName": "Rust Amber",
+        "canonical": "#8f5200",
+        "tonalRamp": [
+          "#3c2911",
+          "#6a4615",
+          "#aa6913",
+          "#f89107",
+          "#f7ad4b",
+          "#f1c78e",
+          "#f2dcbf",
+          "#f9f3eb"
+        ]
+      },
+      "signal-red": {
+        "role": "danger",
+        "displayName": "Signal Red",
+        "canonical": "#b3271b",
+        "tonalRamp": [
+          "#361917",
+          "#5f2520",
+          "#962f27",
+          "#d83527",
+          "#e06b61",
+          "#e4a09b",
+          "#ecc9c6",
+          "#f7eeed"
+        ]
+      },
+      "marine-data": {
+        "role": "info",
+        "displayName": "Marine Data Blue",
+        "canonical": "#3568a2",
+        "tonalRamp": [
+          "#1b2631",
+          "#2a3e55",
+          "#385c85",
+          "#427cbd",
+          "#759ecc",
+          "#a6bed8",
+          "#ccd8e6",
+          "#eff2f6"
+        ]
+      },
+      "petrol-rail": {
+        "role": "chrome",
+        "displayName": "Petrol Rail",
+        "canonical": "#12343d",
+        "tonalRamp": [
+          "#1b2d32",
+          "#294d57",
+          "#357687",
+          "#3ea6c1",
+          "#72bccf",
+          "#a4cfda",
+          "#cbe1e7",
+          "#eef4f6"
+        ]
+      },
+      "rail-ivory": {
+        "role": "chrome",
+        "displayName": "Rail Ivory",
+        "canonical": "#eef4f6",
+        "tonalRamp": [
+          "#202a2d",
+          "#33464d",
+          "#476a76",
+          "#5a92a5",
+          "#86aebb",
+          "#b0c7cf",
+          "#d1dde1",
+          "#f0f3f4"
+        ]
+      },
+      "rail-ivory-muted": {
+        "role": "chrome",
+        "displayName": "Rail Ivory Muted",
+        "canonical": "#a9c1c9",
+        "tonalRamp": [
+          "#21292b",
+          "#364549",
+          "#4d6770",
+          "#648d9b",
+          "#8daab4",
+          "#b4c5cb",
+          "#d3dcdf",
+          "#f1f3f4"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Page titles — the notice heading (1.5rem, 700, 1.25)."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Ruled section titles (1rem, 600); rail brand is the tracked uppercase variant."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Default work text (0.875rem, 400, 1.55); 1rem leads."
+      },
+      "label": {
+        "displayName": "Printed Label",
+        "purpose": "Uppercase tracked notice labels (0.75rem, 600, 0.04–0.1em)."
+      },
+      "mono": {
+        "displayName": "Instrument Mono",
+        "purpose": "Chart readouts, container identifiers, terminal (tabular numerals)."
+      }
+    },
+    "shadows": [
+      {
+        "name": "paper-sm",
+        "value": "0 1px 2px rgba(18, 45, 53, 0.08)",
+        "purpose": "Subtle lift; rarely used on its own."
+      },
+      {
+        "name": "paper-md",
+        "value": "0 2px 6px rgba(18, 45, 53, 0.1), 0 1px 2px rgba(18, 45, 53, 0.06)",
+        "purpose": "Button hover lift (primary/danger)."
+      },
+      {
+        "name": "paper-lg",
+        "value": "0 6px 16px rgba(18, 45, 53, 0.12), 0 2px 4px rgba(18, 45, 53, 0.08)",
+        "purpose": "Raised overlays; the deepest depth the world allows."
+      },
+      {
+        "name": "card-hover",
+        "value": "0 2px 8px rgba(18, 45, 53, 0.12)",
+        "purpose": "Card hover depth (shipped as --shadow-glow, a legacy name; plain paper offset now)."
+      }
+    ],
+    "motion": [
+      {
+        "name": "fast",
+        "value": "150ms ease",
+        "purpose": "State transitions: color, background, border, shadow."
+      },
+      {
+        "name": "base",
+        "value": "250ms ease",
+        "purpose": "Surface-level change: card borders, rail grid width, route fade-in."
+      },
+      {
+        "name": "slow",
+        "value": "350ms ease",
+        "purpose": "Reserved for large structural transitions."
+      },
+      {
+        "name": "fade-in",
+        "value": "250ms ease-out (opacity 0→1, translateY 8px→0)",
+        "purpose": "Route content entrance; disabled under prefers-reduced-motion."
+      },
+      {
+        "name": "pulse",
+        "value": "2s cubic-bezier(0.4, 0, 0.6, 1) infinite (opacity 1→0.5→1)",
+        "purpose": "Live/waiting indicator only."
+      },
+      {
+        "name": "reduced",
+        "value": "0.01ms (all animation/transition durations under prefers-reduced-motion: reduce)",
+        "purpose": "Motion collapses to effectively none."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm-tighten",
+        "value": "560px",
+        "purpose": "Ops sections reduce to 0.5rem padding; facts grid tightens."
+      },
+      {
+        "name": "stack",
+        "value": "640px",
+        "purpose": "Dispatch grid and readings strip go single-column."
+      },
+      {
+        "name": "masthead",
+        "value": "768px",
+        "purpose": "Rail becomes a sticky petrol masthead + in-flow Menu disclosure; content padding drops to 1rem."
+      },
+      {
+        "name": "chart-pair",
+        "value": "860px",
+        "purpose": "CPU and memory charts pair two-up; network keeps full width."
+      },
+      {
+        "name": "two-up",
+        "value": "900px",
+        "purpose": "Readings strip 2-up; auth panel stacks above the form; facts gain divider rules."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The acting control: teal fill for the one primary action of a region.",
+      "html": "<button class=\"ds-btn ds-btn--primary\">Restart service</button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; padding: 0.5rem 1.5rem; font-size: 0.875rem; font-weight: 500; line-height: 1.5; border-radius: 3px; border: 1px solid transparent; cursor: pointer; font-family: inherit; transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease; }\n.ds-btn--primary { background: var(--color-accent, #006961); color: #ffffff; border-color: var(--color-accent, #006961); }\n.ds-btn--primary:hover { background: var(--color-accent-hover, #004f49); border-color: var(--color-accent-hover, #004f49); box-shadow: 0 2px 6px rgba(18, 45, 53, 0.1), 0 1px 2px rgba(18, 45, 53, 0.06); }\n.ds-btn--primary:focus-visible { outline: 2px solid var(--color-accent, #006961); outline-offset: 2px; }\n@media (pointer: coarse) { .ds-btn { min-height: 44px; } }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "The quiet alternative on paper: transparent ground, ink text, hairline border.",
+      "html": "<button class=\"ds-btn ds-btn--secondary\">View logs</button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; padding: 0.5rem 1.5rem; font-size: 0.875rem; font-weight: 500; line-height: 1.5; border-radius: 3px; border: 1px solid transparent; cursor: pointer; font-family: inherit; transition: background-color 150ms ease, border-color 150ms ease; }\n.ds-btn--secondary { background: transparent; color: var(--color-text-primary, #172d35); border-color: var(--color-border, #cddadd); }\n.ds-btn--secondary:hover { background: var(--color-bg-hover, #dfe9ec); border-color: var(--color-text-muted, #546b73); }\n.ds-btn--secondary:focus-visible { outline: 2px solid var(--color-accent, #006961); outline-offset: 2px; }"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Signal-red fill, reserved for destructive actions (stop, remove).",
+      "html": "<button class=\"ds-btn ds-btn--danger\">Stop container</button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; padding: 0.5rem 1.5rem; font-size: 0.875rem; font-weight: 500; line-height: 1.5; border-radius: 3px; border: 1px solid transparent; cursor: pointer; font-family: inherit; transition: background-color 150ms ease, box-shadow 150ms ease; }\n.ds-btn--danger { background: var(--color-danger, #b3271b); color: #ffffff; border-color: var(--color-danger, #b3271b); }\n.ds-btn--danger:hover { background: #9c1f15; border-color: #9c1f15; box-shadow: 0 2px 6px rgba(18, 45, 53, 0.1), 0 1px 2px rgba(18, 45, 53, 0.06); }\n.ds-btn--danger:focus-visible { outline: 2px solid var(--color-accent, #006961); outline-offset: 2px; }"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "The standard paper field with its printed label and teal focus ring.",
+      "html": "<div class=\"ds-field\"><label class=\"ds-field__label\" for=\"ds-in\">Webhook URL</label><input class=\"ds-input\" id=\"ds-in\" type=\"url\" placeholder=\"https://example.com/hook\"></div>",
+      "css": ".ds-field { display: grid; gap: 0.25rem; }\n.ds-field__label { font-size: 0.875rem; font-weight: 500; color: var(--color-text-secondary, #49616a); }\n.ds-input { width: 100%; padding: 0.5rem 1rem; font-size: 0.875rem; color: var(--color-text-primary, #172d35); background: var(--color-bg-input, #ffffff); border: 1px solid var(--color-border, #cddadd); border-radius: 3px; font-family: inherit; transition: border-color 150ms ease, box-shadow 150ms ease; }\n.ds-input::placeholder { color: var(--color-text-muted, #546b73); }\n.ds-input:focus { border-color: var(--color-border-focus, #006961); box-shadow: 0 0 0 3px rgba(0, 105, 97, 0.1); outline: none; }\n@media (pointer: coarse) { .ds-input { min-height: 44px; } }"
+    },
+    {
+      "name": "Status Badge",
+      "kind": "chip",
+      "refersTo": "badge",
+      "description": "Uppercase tracked pill — the standard state marker (success shown; warning/danger/info share the shape).",
+      "html": "<span class=\"ds-badge ds-badge--success\">Running</span>",
+      "css": ".ds-badge { display: inline-flex; align-items: center; gap: 0.25rem; padding: 2px 0.5rem; font-size: 0.75rem; font-weight: 600; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.05em; }\n.ds-badge--success { background: rgba(6, 95, 70, 0.12); color: var(--color-success, #065f46); }\n.ds-badge--warning { background: rgba(143, 82, 0, 0.12); color: var(--color-warning, #8f5200); }\n.ds-badge--danger { background: rgba(179, 39, 27, 0.12); color: var(--color-danger, #b3271b); }\n.ds-badge--info { background: rgba(53, 104, 162, 0.12); color: var(--color-info, #3568a2); }"
+    },
+    {
+      "name": "Status Chip",
+      "kind": "chip",
+      "description": "The Dashboard's quieter rectangular count mark (unhealthy/restarting): 2px radius, tinted ground, semantic ink.",
+      "html": "<span class=\"ds-chip ds-chip--danger\">2 unhealthy</span>",
+      "css": ".ds-chip { display: inline-flex; align-items: center; padding: 1px 0.5rem; border-radius: 2px; font-size: 0.75rem; font-weight: 600; line-height: 1.4; white-space: nowrap; }\n.ds-chip--danger { background: color-mix(in srgb, var(--color-danger, #b3271b) 10%, var(--color-bg-card, #ffffff)); color: var(--color-danger, #b3271b); }\n.ds-chip--warning { background: color-mix(in srgb, var(--color-warning, #8f5200) 12%, var(--color-bg-card, #ffffff)); color: var(--color-warning, #8f5200); }"
+    },
+    {
+      "name": "Paper Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "The white sheet: complete hairline border, 4px printed-notice corners, teal hairline + paper depth on hover.",
+      "html": "<div class=\"ds-card\"><h3 class=\"ds-card__title\">Backup</h3><p class=\"ds-card__body\">Last archive created 4 hours ago.</p></div>",
+      "css": ".ds-card { background: var(--color-bg-card, #ffffff); border: 1px solid var(--color-border, #cddadd); border-radius: 4px; padding: 1.5rem; transition: border-color 250ms ease, box-shadow 250ms ease; }\n.ds-card:hover { border-color: var(--color-border-focus, #006961); box-shadow: 0 2px 8px rgba(18, 45, 53, 0.12); }\n.ds-card__title { font-size: 1rem; font-weight: 600; color: var(--color-text-primary, #172d35); margin: 0 0 0.5rem; }\n.ds-card__body { margin: 0; font-size: 0.875rem; line-height: 1.55; color: var(--color-text-secondary, #49616a); }"
+    },
+    {
+      "name": "Rail Navigation",
+      "kind": "nav",
+      "refersTo": "nav-rail",
+      "description": "The bulletin masthead: petrol rail with grouped notice-section nav; active route is bold + underlined, never color alone.",
+      "html": "<nav class=\"ds-rail\" aria-label=\"Primary\"><p class=\"ds-rail__group\">Overview</p><ul class=\"ds-rail__list\"><li><a class=\"ds-rail__link ds-rail__link--active\" href=\"#\"><svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"3\" y=\"3\" width=\"7.5\" height=\"8.5\" rx=\"1\"/><rect x=\"13.5\" y=\"3\" width=\"7.5\" height=\"5\" rx=\"1\"/><rect x=\"13.5\" y=\"10\" width=\"7.5\" height=\"11\" rx=\"1\"/><rect x=\"3\" y=\"13.5\" width=\"7.5\" height=\"7.5\" rx=\"1\"/></svg><span>Dashboard</span></a></li><li><a class=\"ds-rail__link\" href=\"#\"><svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"3\" y=\"3\" width=\"7.5\" height=\"8.5\" rx=\"1\"/><rect x=\"13.5\" y=\"3\" width=\"7.5\" height=\"5\" rx=\"1\"/><rect x=\"13.5\" y=\"10\" width=\"7.5\" height=\"11\" rx=\"1\"/><rect x=\"3\" y=\"13.5\" width=\"7.5\" height=\"7.5\" rx=\"1\"/></svg><span>Containers</span></a></li></ul></nav>",
+      "css": ".ds-rail { background: var(--color-rail, #12343d); color: var(--color-rail-ink, #eef4f6); display: inline-flex; flex-direction: column; gap: 1rem; padding: 1rem; min-width: 220px; border-radius: 3px; }\n.ds-rail__group { font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-rail-ink-muted, #a9c1c9); margin: 0; padding: 0 0.5rem; }\n.ds-rail__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }\n.ds-rail__link { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; padding: 0.25rem 0.5rem; border-radius: 3px; border: 1px solid transparent; color: var(--color-rail-ink, #eef4f6); font-size: 0.875rem; font-weight: 400; text-decoration: none; transition: background-color 150ms ease, color 150ms ease; }\n.ds-rail__link svg { flex-shrink: 0; }\n.ds-rail__link:hover { background: rgba(238, 244, 246, 0.08); color: #ffffff; }\n.ds-rail__link--active, .ds-rail__link--active:hover { background: rgba(238, 244, 246, 0.16); color: #ffffff; font-weight: 600; }\n.ds-rail__link--active span { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }\n.ds-rail :focus-visible { outline: 2px solid var(--color-rail-ink, #eef4f6); outline-offset: 2px; }"
+    },
+    {
+      "name": "Status Dispatch Band",
+      "kind": "custom",
+      "description": "The signature Dashboard moment: a timestamped dispatch ledger — ruled cells, uppercase tracked labels, tabular values, honest exceptions with an inline retry.",
+      "html": "<section class=\"ds-dispatch\"><div class=\"ds-dispatch__cell\"><p class=\"ds-dispatch__label\">Status</p><p class=\"ds-dispatch__value ds-dispatch__connected\"><span class=\"ds-dot\"></span>Live telemetry</p></div><div class=\"ds-dispatch__cell\"><p class=\"ds-dispatch__label\">Sample age</p><p class=\"ds-dispatch__value ds-dispatch__num\">4s ago</p></div><div class=\"ds-dispatch__cell\"><p class=\"ds-dispatch__label\">Exceptions</p><p class=\"ds-dispatch__value\"><span class=\"ds-dispatch__exception\">2 containers not reporting</span> <button class=\"ds-dispatch__retry\" type=\"button\">Retry</button></p></div></section>",
+      "css": ".ds-dispatch { background: var(--color-bg-card, #ffffff); border: 1px solid var(--color-border, #cddadd); border-radius: 4px; padding: 1rem 1.5rem; font-family: inherit; }\n.ds-dispatch__cell + .ds-dispatch__cell { border-left: 1px solid var(--color-border, #cddadd); padding-left: 3rem; }\n.ds-dispatch { display: flex; flex-wrap: wrap; gap: 1rem 3rem; margin: 0; }\n.ds-dispatch__label { font-size: 0.75rem; font-weight: 600; color: var(--color-text-muted, #546b73); text-transform: uppercase; letter-spacing: 0.08em; margin: 0 0 0.25rem; }\n.ds-dispatch__value { margin: 0; font-size: 0.875rem; color: var(--color-text-primary, #172d35); }\n.ds-dispatch__num { font-variant-numeric: tabular-nums; }\n.ds-dispatch__connected { display: inline-flex; align-items: center; gap: 0.5rem; color: var(--color-success, #065f46); font-weight: 600; }\n.ds-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }\n.ds-dispatch__exception { color: var(--color-danger, #b3271b); font-weight: 600; }\n.ds-dispatch__retry { margin-left: 0.5rem; padding: 1px 10px; font-size: 0.75rem; line-height: 1.5; background: transparent; color: var(--color-text-primary, #172d35); border: 1px solid var(--color-border, #cddadd); border-radius: 3px; cursor: pointer; }\n.ds-dispatch__retry:hover { background: var(--color-bg-hover, #dfe9ec); }\n.ds-dispatch__retry:focus-visible { outline: 2px solid var(--color-accent, #006961); outline-offset: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Municipal Service Bulletin",
+    "overview": "The panel reads as a dated municipal utility notice set into a familiar web-admin layout: cold paper surfaces ruled with hairlines, an ink text hierarchy with muted secondary ink, and a deep petrol masthead/rail carrying ivory navigation grouped like notice sections. The register is official, calm, and honest. The category default of dark glassy mission-control panels with glowing indigo accents is explicitly refused: the interface is light-only, flat, and chrome-free.\n\nEverything separates with hairline rules and surface tint. Depth, where it appears at all, is a shallow ink-tinted paper offset under a lifting element — never a glow, halo, or gradient. Labels are small uppercase tracked lines like notice headings; data reads in tabular numerals so instruments align like printed columns. One inline SVG icon set (24×24 viewBox, 1.75px stroke, round caps and joins, currentColor) is shared by every surface, always paired with a visible text label.\n\nColor has two jobs, kept separate: teal acts — primary buttons, links, and the single focus convention — while the semantic set reports state (green healthy, rust-amber degraded, signal red failing) and marine leads data series. State is never carried by color alone: the rail marks the current section bold and underlined, container status pairs a dot with a word, thresholds tint the value and the meter fill together.",
+    "keyCharacteristics": [
+      "Cold paper ground (#eaf0f2) with white paper sheets and #cddadd hairline rules; light-only",
+      "Petrol rail (#12343d) as the bulletin masthead with ivory text, grouped into notice sections",
+      "Teal #006961 is the only acting color; semantic colors report, marine leads data",
+      "Compact workhorse system type; no webfonts; tabular numerals for aligned numeric readouts",
+      "Sharp printed-notice corners (2–6px); pills reserved for badges",
+      "State never rides color alone; no gradients, no glow, no emoji, no one-sided accent bars"
+    ],
+    "rules": [
+      {
+        "name": "The Acting Color Rule",
+        "body": "Teal is the only color that acts. Semantic hues report state, marine leads data, and red fills a button only where the action is destructive. Nothing decorative ever takes a color job.",
+        "section": "colors"
+      },
+      {
+        "name": "The No-Glow Rule",
+        "body": "No gradients, no glow, no colored shadows. Depth comes from hairline rules, surface tint, and shallow paper-offset shadows under lifting elements only.",
+        "section": "colors"
+      },
+      {
+        "name": "The No-Webfont Rule",
+        "body": "System fonts only. The panel must render identically on a LAN-only deployment; a webfont fetch is a defect, not an enhancement.",
+        "section": "typography"
+      },
+      {
+        "name": "The Printed Label Rule",
+        "body": "Section eyebrows are small uppercase tracked labels in muted or faint ink — never accent-colored kickers.",
+        "section": "typography"
+      },
+      {
+        "name": "The Paper Rule",
+        "body": "Shadows are shallow petrol-ink offsets (2–8px blur, ≤0.12 alpha). If a shadow reads as a glow or carries a hue, it is wrong.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do separate with hairlines: every container carries a complete 1px Hairline border; rules, not shadows, are the default edge.",
+      "Do pair state with a word, weight, or underline (rail active bold + underline, status dot + word, value tint + meter fill).",
+      "Do set font-variant-numeric: tabular-nums on every aligned numeric readout.",
+      "Do keep 44px touch targets on coarse pointers and the 2px teal focus outline on every control.",
+      "Do express severity with full borders, tinted grounds, and a stamped uppercase word.",
+      "Do keep buttons compact (0.5rem 1.5rem) and transitions short (150ms ease state changes)."
+    ],
+    "donts": [
+      "Don't use gradients, glow, colored shadows, or emoji anywhere in the interface.",
+      "Don't add a webfont fetch — LAN-only deployments must render identically.",
+      "Don't give semantic colors an action job: only teal acts (red buttons for destructive actions only), and marine never fills an action.",
+      "Don't invent an all-clear or healthy state the data does not report — the dispatch states real exceptions and failures honestly.",
+      "Don't mark state with one-sided accent bars or color-only signals.",
+      "Don't ship an icon without a visible label, or a second icon grammar beside the 1.75px stroke set."
+    ]
+  }
+}

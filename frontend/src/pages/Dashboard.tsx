@@ -1,22 +1,24 @@
 /**
  * Dashboard page — The main overview with live system metrics.
  *
- * Uses the `useMetricsWS` hook for the live stream and the metrics
- * history REST endpoint for cold load and reconnect catch-up. Both merge
- * chronologically into the exact rolling hour [now − 1 h, now] ("Last
- * hour") which the charts render on a real numeric time axis.
+ * Structured as a status dispatch ledger, top-down by authority:
+ * 1. Status dispatch — connection state, sample age and the real
+ *    exceptions/missing data of the moment (no invented all-clear)
+ * 2. Readings strip — one flat segmented surface with current CPU,
+ *    RAM, disk and container readings
+ * 3. Chart band — CPU/RAM (%) and network throughput history, each a
+ *    per-minute peak series over the exact rolling hour [now−1h, now]
+ *    on a real numeric time axis
+ * 4. Container stats table + alert threshold configuration
  *
- * - MetricCards for current KPI values (CPU, RAM, disk incl. native
- *   meter, containers incl. unhealthy/restarting chips)
- * - CPU/RAM (%) and network (TX/RX throughput) history charts, each a
- *   per-minute peak series
- * - ContainerStatsTable for running Docker container metrics
- * - AlertConfigPanel to configure threshold webhooks
- * - FreshnessBadge tracking the age of the newest real sample
+ * Uses the `useMetricsWS` hook for the live stream and the metrics
+ * history REST endpoint for cold load and reconnect catch-up. A failed
+ * history load is stated in the dispatch with a Retry, never swallowed.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useMetricsWS } from '../hooks/useMetricsWS';
 import {
   bucketValueByMinute,
@@ -34,6 +36,9 @@ import {
 import type { ChartPoint } from '../metrics/metricsSeries';
 import { fetchMetricsHistory } from '../api/metricsApi';
 import type { HistoryPoint, MetricsSnapshot, WSStatus } from '../types/metrics';
+import { useI18n } from '../i18n/LanguageProvider';
+import { fill } from '../i18n/dictionary';
+import type { Dictionary, NumFmt } from '../i18n/dictionary';
 
 import MetricCard from '../components/MetricCard';
 import MetricChart from '../components/MetricChart';
@@ -59,26 +64,39 @@ function mapHistoryPoint(pt: HistoryPoint): ChartPoint | null {
   };
 }
 
-/** Disk card subtitle. Free space comes from the filesystem's own
+/** Disk reading context. Free space comes from the filesystem's own
  * counter — never computed as total-used (that overstates it by the
  * filesystem reserve). Older backends without the field get used/total. */
-function diskSubtitle(snapshot: MetricsSnapshot | null): string {
-  const name = 'Backend filesystem (/)';
+function diskSubtitle(snapshot: MetricsSnapshot | null, dict: Dictionary, fmt: NumFmt): string {
+  const name = dict.dashFsName;
   if (!snapshot) return name;
   const parts = [name];
   if (snapshot.disk_source) parts.push(snapshot.disk_source);
   if (snapshot.disk_free_gb != null) {
-    parts.push(`${snapshot.disk_free_gb.toFixed(0)} GB free`);
+    parts.push(fill(dict.dashGbFree, { v: fmt(snapshot.disk_free_gb, 0) }));
   } else {
-    parts.push(`${snapshot.disk_used_gb.toFixed(0)} / ${snapshot.disk_total_gb.toFixed(0)} GB`);
+    parts.push(
+      fill(dict.dashGbUsedTotal, {
+        used: fmt(snapshot.disk_used_gb, 0),
+        total: fmt(snapshot.disk_total_gb, 0),
+      }),
+    );
   }
   return parts.join(' · ');
 }
 
-/** Containers KPI card. `containers` from older backends may list paused
+/** Containers reading. `containers` from older backends may list paused
  * or restarting containers too, so a missing summary is never claimed as
  * a running count unless stats actually report. */
-function ContainersCard({ snapshot }: { snapshot: MetricsSnapshot | null }) {
+function ContainersCard({
+  snapshot,
+  dict,
+  fmt,
+}: {
+  snapshot: MetricsSnapshot | null;
+  dict: Dictionary;
+  fmt: NumFmt;
+}) {
   const summary = snapshot?.container_summary ?? null;
   const reporting = snapshot && snapshot.containers.length > 0 && !summary
     ? snapshot.containers.length
@@ -88,30 +106,29 @@ function ContainersCard({ snapshot }: { snapshot: MetricsSnapshot | null }) {
   let subtitle: string;
   if (summary) {
     value = summary.running;
-    subtitle = `${summary.running} of ${summary.total} running`;
+    subtitle = fill(dict.dashOfRunning, { n: fmt(summary.running), total: fmt(summary.total) });
   } else if (reporting !== null) {
     value = reporting;
-    subtitle = 'reporting stats · summary unavailable';
+    subtitle = dict.dashReportingStats;
   } else {
     value = null;
-    subtitle = 'summary unavailable';
+    subtitle = dict.dashSummaryUnavailable;
   }
 
   const below: ReactNode = summary ? (
     <>
       {summary.unhealthy > 0 && (
-        <span className="chip chip--danger">{summary.unhealthy} unhealthy</span>
+        <span className="chip chip--danger">{fill(dict.chipUnhealthy, { n: fmt(summary.unhealthy) })}</span>
       )}
       {summary.restarting > 0 && (
-        <span className="chip chip--warning">{summary.restarting} restarting</span>
+        <span className="chip chip--warning">{fill(dict.chipRestarting, { n: fmt(summary.restarting) })}</span>
       )}
     </>
   ) : null;
 
   return (
     <MetricCard
-      icon="🐳"
-      label="Containers"
+      label={dict.dashContainers}
       value={value}
       unit=""
       subtitle={subtitle}
@@ -123,6 +140,22 @@ function ContainersCard({ snapshot }: { snapshot: MetricsSnapshot | null }) {
 export default function Dashboard() {
   const { current, currentTs, history: wsHistory, status } = useMetricsWS();
   const [dbHistory, setDbHistory] = useState<ChartPoint[]>([]);
+  const [historyFailed, setHistoryFailed] = useState(false);
+  const location = useLocation();
+  const { dict, formatNumber } = useI18n();
+
+  // React Router client navigation does not honor URL fragments — the
+  // page would stay at the top on arrival. Scroll to #alerts once laid
+  // out (before paint, so no flash) and land keyboard/AT context on the
+  // panel heading. Plain dashboard routes carry no hash and never move.
+  useLayoutEffect(() => {
+    if (location.hash !== '#alerts') return;
+    const panel = document.getElementById('alerts');
+    if (!panel) return;
+    panel.scrollIntoView();
+    panel.querySelector<HTMLElement>('h3')?.focus();
+  }, [location.hash]);
+
 
   const loadSeq = useRef(0);
   const loadHistory = useCallback(() => {
@@ -132,8 +165,13 @@ export default function Dashboard() {
         // a newer request superseded this response — keep the newer history
         if (loadSeq.current !== seq) return;
         setDbHistory(rows.map(mapHistoryPoint).filter((p): p is ChartPoint => p !== null));
+        setHistoryFailed(false);
       })
-      .catch((err) => console.warn('Failed to fetch metrics history:', err));
+      .catch((err) => {
+        if (loadSeq.current !== seq) return;
+        console.warn('Failed to fetch metrics history:', err);
+        setHistoryFailed(true);
+      });
   }, []);
 
   useEffect(() => {
@@ -173,6 +211,15 @@ export default function Dashboard() {
     [mergedWindow, window1h],
   );
 
+  // Real context for the CPU reading: the peak of the visible hour.
+  const cpuPeak = useMemo(() => {
+    let peak: number | null = null;
+    for (const p of cpuSeries) {
+      if (p.value !== null && (peak === null || p.value > peak)) peak = p.value;
+    }
+    return peak;
+  }, [cpuSeries]);
+
   // Rates per source only — never across a REST/WS boundary. Live wins
   // where it has continuous coverage; REST backfills the rest.
   const liveRates = useMemo(() => toNetworkRates(liveWindow, LIVE_MAX_DT_MS), [liveWindow]);
@@ -186,85 +233,156 @@ export default function Dashboard() {
   const ticks = window1h.ticks;
 
   let badgeClass = 'badge-warning';
-  let badgeText = 'Connecting...';
+  let badgeText = dict.dashConnecting;
   if (status === 'connected') {
     badgeClass = 'badge-success';
-    badgeText = 'Connected';
+    badgeText = dict.dashConnected;
   } else if (status === 'reconnecting') {
     badgeClass = 'badge-danger';
-    badgeText = 'Reconnecting...';
+    badgeText = dict.dashReconnecting;
   }
+
+  // Dispatch exceptions: only what the data actually shows — never an
+  // invented all-clear and never a masked failure. The framing follows
+  // the data: counts from a stale sample are last-known, a missing
+  // summary is stated as unavailable, and no sample yet reads as
+  // waiting, not as "no exceptions".
+  const summary = current?.container_summary ?? null;
+  const sampleStale = currentTs !== null && now - currentTs > STALE_AFTER_MS;
+
+  const containerExceptions: ReactNode[] = [];
+  if (summary && summary.unhealthy > 0) {
+    containerExceptions.push(
+      <li key="unhealthy" className="dispatch__exception dispatch__exception--danger">
+        {dict.dashUnhealthyCount(summary.unhealthy, formatNumber)}
+        {sampleStale ? dict.dashLastKnown : ''}
+      </li>,
+    );
+  }
+  if (summary && summary.restarting > 0) {
+    containerExceptions.push(
+      <li key="restarting" className="dispatch__exception dispatch__exception--warning">
+        {dict.dashRestartingCount(summary.restarting, formatNumber)}
+        {sampleStale ? dict.dashLastKnown : ''}
+      </li>,
+    );
+  }
+  if (containerExceptions.length === 0) {
+    const fallback = currentTs === null
+      ? dict.dashWaiting
+      : !summary
+        ? dict.dashSummaryUnavailableBackend
+        : sampleStale
+          ? dict.dashNoneLastKnown
+          : dict.dashNoneCurrent;
+    containerExceptions.push(
+      <li key="none" className="dispatch__none">{fallback}</li>,
+    );
+  }
+
+  const exceptions: ReactNode[] = [];
+  if (historyFailed) {
+    exceptions.push(
+      <li key="history" className="dispatch__exception dispatch__exception--load">
+        {dict.dashHistoryUnavailable}
+        <button type="button" className="btn btn-secondary dispatch__retry" onClick={loadHistory}>
+          {dict.dashRetry}
+        </button>
+      </li>,
+    );
+  }
+  exceptions.push(...containerExceptions);
 
   return (
     <div className="dashboard animate-fade-in">
       {/* ── Header ────────────────────────────────────────────────────────── */}
-      <div className="dashboard__header">
-        <div>
-          <h1 className="dashboard__title">System Overview</h1>
-          <p className="dashboard__subtitle">Live metrics and container status · Last hour</p>
-        </div>
-        <div className="dashboard__status">
-          <FreshnessBadge sampleTs={currentTs} />
-          <span className={`badge ${badgeClass} status-indicator`}>
-            <span className="status-indicator__dot" />
-            {badgeText}
-          </span>
-        </div>
-      </div>
+      <header className="dashboard__header">
+        <h1 className="dashboard__title">{dict.dashTitle}</h1>
+        <p className="dashboard__subtitle">{dict.dashSubtitle}</p>
+      </header>
 
-      {/* ── KPI Cards ─────────────────────────────────────────────────────── */}
-      <div className="dashboard__cards">
+      {/* ── Status dispatch ────────────────────────────────────────────────── */}
+      <section className="dispatch" aria-label={dict.dashDispatchAria}>
+        <dl className="dispatch__grid">
+          <div className="dispatch__cell">
+            <dt className="dispatch__label">{dict.dashConnection}</dt>
+            <dd className="dispatch__value">
+              <span className={`badge ${badgeClass} status-indicator`}>
+                <span className="status-indicator__dot" aria-hidden="true" />
+                {badgeText}
+              </span>
+            </dd>
+          </div>
+          <div className="dispatch__cell">
+            <dt className="dispatch__label">{dict.dashSampleAge}</dt>
+            <dd className="dispatch__value">
+              <FreshnessBadge sampleTs={currentTs} />
+            </dd>
+          </div>
+          <div className="dispatch__cell">
+            <dt className="dispatch__label">{dict.dashExceptions}</dt>
+            <dd className="dispatch__value">
+              <ul className="dispatch__exceptions">
+                {exceptions}
+              </ul>
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      {/* ── Readings strip ────────────────────────────────────────────────── */}
+      <section className="dashboard__readings" aria-label={dict.dashReadingsAria}>
         <MetricCard
-          icon="🖥️"
-          label="CPU Usage"
+          label={dict.dashCpuLabel}
           value={current?.cpu_percent ?? null}
+          subtitle={
+            cpuPeak !== null ? fill(dict.dashPeak, { v: formatNumber(cpuPeak, 1) }) : undefined
+          }
           warnThreshold={80}
           dangerThreshold={95}
         />
         <MetricCard
-          icon="🧠"
-          label="Memory"
+          label={dict.dashMemoryLabel}
           value={current?.ram_percent ?? null}
           subtitle={
             current
-              ? `${(current.ram_used_mb / 1024).toFixed(1)} / ${(current.ram_total_mb / 1024).toFixed(1)} GB`
+              ? `${formatNumber(current.ram_used_mb / 1024, 1)} / ${formatNumber(current.ram_total_mb / 1024, 1)} GB`
               : undefined
           }
           warnThreshold={85}
           dangerThreshold={95}
         />
         <MetricCard
-          icon="💾"
-          label="Disk Usage"
+          label={dict.dashDiskLabel}
           value={current?.disk_percent ?? null}
-          subtitle={diskSubtitle(current)}
+          subtitle={diskSubtitle(current, dict, formatNumber)}
           meterPercent={current?.disk_percent ?? null}
           warnThreshold={85}
           dangerThreshold={95}
         />
-        <ContainersCard snapshot={current} />
-      </div>
+        <ContainersCard snapshot={current} dict={dict} fmt={formatNumber} />
+      </section>
 
-      {/* ── Metric Charts ─────────────────────────────────────────────────── */}
+      {/* ── Chart band ─────────────────────────────────────────────────────── */}
       <div className="dashboard__charts">
         <MetricChart
-          title="CPU Usage History"
+          title={dict.chartCpu}
           data={cpuSeries}
-          color="var(--color-info)"
+          color="var(--dash-marine)"
           unit="%"
           xDomain={xDomain}
           ticks={ticks}
         />
         <MetricChart
-          title="Memory History"
+          title={dict.chartMem}
           data={ramSeries}
-          color="var(--color-accent)"
+          color="var(--dash-teal)"
           unit="%"
           xDomain={xDomain}
           ticks={ticks}
         />
         <NetworkChart
-          title="Network Throughput"
+          title={dict.chartNet}
           data={networkSeries}
           currentRx={currentRx}
           currentTx={currentTx}
@@ -273,9 +391,13 @@ export default function Dashboard() {
         />
       </div>
 
-      {/* ── Container Stats & Settings ────────────────────────────────────── */}
+      {/* ── Container stats & alert settings ──────────────────────────────── */}
       <div className="dashboard__bottom">
-        <ContainerStatsTable containers={current?.containers || []} />
+        <ContainerStatsTable
+          hasData={current !== null}
+          summary={summary}
+          containers={current?.containers || []}
+        />
         <AlertConfigPanel />
       </div>
     </div>

@@ -1,18 +1,39 @@
+/* Container table — quiet ledger: hairline rules, flat status marks. */
+
 .container-stats {
   grid-column: 1 / -1;
+  padding: var(--space-md) var(--space-lg) var(--space-lg);
+}
+
+.container-stats__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-md);
+  flex-wrap: wrap;
 }
 
 .container-stats__title {
-  font-size: var(--text-lg);
-  font-weight: 600;
+  font-size: var(--text-base);
+  font-weight: 700;
   margin-bottom: var(--space-md);
   color: var(--color-text-primary);
 }
 
+.container-stats__manage {
+  font-size: var(--text-sm);
+  color: var(--dash-marine);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.container-stats__manage:hover {
+  color: var(--dash-petrol);
+}
+
 .container-stats-empty {
-  grid-column: 1 / -1;
-  text-align: center;
-  padding: var(--space-2xl) var(--space-md);
+  text-align: left;
+  padding: var(--space-lg) 0 var(--space-sm);
 }
 
 .container-stats-sub {
@@ -21,8 +42,15 @@
   margin-top: var(--space-xs);
 }
 
+/* Keyboard-scrollable region when rows overflow on narrow screens */
 .container-stats__table-wrap {
   overflow-x: auto;
+  max-width: 100%;
+}
+
+.container-stats__table-wrap:focus-visible {
+  outline: 2px solid var(--dash-marine);
+  outline-offset: 2px;
 }
 
 .container-stats__table {
@@ -33,17 +61,18 @@
 }
 
 .container-stats__table th {
-  padding: var(--space-sm) var(--space-md);
+  padding: var(--space-xs) var(--space-md);
   font-weight: 600;
   color: var(--color-text-secondary);
   border-bottom: 1px solid var(--color-border);
   text-transform: uppercase;
   font-size: var(--text-xs);
   letter-spacing: 0.05em;
+  white-space: nowrap;
 }
 
 .container-stats__table td {
-  padding: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
   border-bottom: 1px solid var(--color-border);
   color: var(--color-text-primary);
 }
@@ -54,6 +83,11 @@
 
 .container-stats__table tbody tr:hover td {
   background: var(--color-bg-hover);
+}
+
+.container-stats__name {
+  overflow-wrap: anywhere;
+  min-width: 8ch;
 }
 
 .text-right {
@@ -72,23 +106,53 @@
   color: var(--color-text-muted);
 }
 
-/* Status dot */
+/* Status: flat mark + visible word, no rings or glow */
+.container-stats__status {
+  white-space: nowrap;
+}
+
 .status-dot {
   display: inline-block;
   width: 8px;
   height: 8px;
   border-radius: 50%;
+  margin-right: var(--space-sm);
   background: var(--color-text-muted);
-  box-shadow: 0 0 0 4px rgba(100, 116, 139, 0.1);
 }
 
 .status-dot--ok {
-  background: var(--color-success);
-  box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.15);
-  animation: pulse 2s infinite;
+  background: var(--dash-teal);
+}
+
+.status-dot--paused {
+  background: var(--color-warning);
+}
+
+.status-dot--dead {
+  background: var(--color-danger);
 }
 
 .status-dot--stopped {
-  background: var(--color-danger);
-  box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.15);
+  background: var(--color-text-muted);
+}
+
+.container-stats__status-word {
+  font-size: var(--text-xs);
+}
+
+.container-stats__status-word[data-status='running'] {
+  color: var(--dash-teal);
+  font-weight: 600;
+}
+
+.container-stats__status-word[data-status='paused'] {
+  color: var(--color-warning);
+}
+
+.container-stats__status-word[data-status='dead'] {
+  color: var(--color-danger);
+}
+
+.container-stats__status-word[data-status='exited'] {
+  color: var(--color-text-secondary);
 }

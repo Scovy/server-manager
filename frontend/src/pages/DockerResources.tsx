@@ -113,23 +113,34 @@ export default function DockerResources() {
   }
 
   return (
-    <div className="docker-resources-page animate-fade-in">
-      <div className="docker-resources-page__header">
-        <div>
-          <h1 className="docker-resources-page__title">Storage Panel</h1>
-          <p className="docker-resources-page__subtitle">Manage volumes, disks, and related resources</p>
-        </div>
+    <div className="ops-page">
+      <div className="ops-head">
+        <h1 className="ops-head__title">Storage Panel</h1>
+        <p className="ops-head__lede">Manage volumes, disks, and related resources</p>
+      </div>
+
+      <div className="ops-toolbar">
         <button className="btn btn-secondary" onClick={() => void loadResources()}>
           Refresh
         </button>
       </div>
 
-      {error && <div className="docker-resources-page__notice docker-resources-page__notice--error">{error}</div>}
-      {message && <div className="docker-resources-page__notice docker-resources-page__notice--success">{message}</div>}
+      {error && (
+        <div className="ops-note ops-note--error" role="alert">
+          {error}
+        </div>
+      )}
+      {message && (
+        <div className="ops-note ops-note--ok" role="status">
+          {message}
+        </div>
+      )}
 
-      <div className="docker-resources-grid">
-        <section className="card docker-resource-card">
-          <h2>Volumes</h2>
+      <section className="ops-section">
+        <div className="ops-section__head">
+          <h2 className="ops-section__title">Volumes</h2>
+        </div>
+        <div className="ops-section__body">
           <div className="docker-resource-create">
             <input
               className="input"
@@ -141,17 +152,17 @@ export default function DockerResources() {
               Create Volume
             </button>
           </div>
-          <div className="docker-resource-table-wrap">
-            <table className="docker-resource-table">
+          <div className="ops-scroll" role="region" aria-label="Volumes table" tabIndex={0}>
+            <table className="ops-table docker-resource-table">
               <thead>
                 <tr>
-                  <th>Name</th>
-                  <th>Used by App</th>
-                  <th>Driver</th>
-                  <th>References</th>
-                  <th>Size</th>
-                  <th>Mountpoint</th>
-                  <th>Actions</th>
+                  <th scope="col">Name</th>
+                  <th scope="col">Used by App</th>
+                  <th scope="col">Driver</th>
+                  <th scope="col">References</th>
+                  <th scope="col">Size</th>
+                  <th scope="col">Mountpoint</th>
+                  <th scope="col">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -202,23 +213,27 @@ export default function DockerResources() {
                 ))}
               </tbody>
             </table>
-            {volumes.length === 0 && <p className="docker-resource-empty">No volumes found.</p>}
           </div>
-        </section>
+          {volumes.length === 0 && <p className="ops-empty">No volumes found.</p>}
+        </div>
+      </section>
 
-        <section className="card docker-resource-card">
-          <h2>Disks</h2>
-          <div className="docker-resource-table-wrap">
-            <table className="docker-resource-table">
+      <section className="ops-section">
+        <div className="ops-section__head">
+          <h2 className="ops-section__title">Disks</h2>
+        </div>
+        <div className="ops-section__body">
+          <div className="ops-scroll" role="region" aria-label="Disks table" tabIndex={0}>
+            <table className="ops-table docker-resource-table">
               <thead>
                 <tr>
-                  <th>Mountpoint</th>
-                  <th>Device</th>
-                  <th>Filesystem</th>
-                  <th>Used</th>
-                  <th>Total</th>
-                  <th>Free</th>
-                  <th>Usage</th>
+                  <th scope="col">Mountpoint</th>
+                  <th scope="col">Device</th>
+                  <th scope="col">Filesystem</th>
+                  <th scope="col">Used</th>
+                  <th scope="col">Total</th>
+                  <th scope="col">Free</th>
+                  <th scope="col">Usage</th>
                 </tr>
               </thead>
               <tbody>
@@ -253,20 +268,24 @@ export default function DockerResources() {
                 ))}
               </tbody>
             </table>
-            {disks.length === 0 && <p className="docker-resource-empty">No disk partitions found.</p>}
           </div>
-        </section>
+          {disks.length === 0 && <p className="ops-empty">No disk partitions found.</p>}
+        </div>
+      </section>
 
-        <section className="card docker-resource-card">
-          <h2>Networks</h2>
-          <div className="docker-resource-table-wrap">
-            <table className="docker-resource-table">
+      <section className="ops-section">
+        <div className="ops-section__head">
+          <h2 className="ops-section__title">Networks</h2>
+        </div>
+        <div className="ops-section__body">
+          <div className="ops-scroll" role="region" aria-label="Networks table" tabIndex={0}>
+            <table className="ops-table docker-resource-table">
               <thead>
                 <tr>
-                  <th>Name</th>
-                  <th>Driver</th>
-                  <th>Containers</th>
-                  <th>Actions</th>
+                  <th scope="col">Name</th>
+                  <th scope="col">Driver</th>
+                  <th scope="col">Containers</th>
+                  <th scope="col">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -295,10 +314,10 @@ export default function DockerResources() {
                 ))}
               </tbody>
             </table>
-            {networks.length === 0 && <p className="docker-resource-empty">No networks found.</p>}
           </div>
-        </section>
-      </div>
+          {networks.length === 0 && <p className="ops-empty">No networks found.</p>}
+        </div>
+      </section>
     </div>
   );
 }

@@ -1,0 +1,67 @@
+/* ── Settings — short municipal directory index ───────────────── */
+.settings-page {
+  display: grid;
+  gap: var(--space-xl);
+  max-width: 46rem;
+}
+
+.settings-page__header {
+  display: grid;
+  gap: var(--space-xs);
+  margin-bottom: calc(-1 * var(--space-lg));
+}
+
+.settings-page__title {
+  font-size: var(--text-3xl);
+  font-weight: 700;
+}
+
+.settings-page__lead {
+  color: var(--color-text-secondary);
+  max-width: 62ch;
+}
+
+.settings-index {
+  list-style: none;
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.settings-index__row {
+  display: grid;
+  gap: var(--space-xs);
+  padding: var(--space-lg);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  text-decoration: none;
+  transition: border-color var(--transition-fast);
+}
+
+.settings-index__row:hover {
+  border-color: var(--color-accent);
+}
+
+.settings-index__row:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.settings-index__title {
+  font-weight: 600;
+  color: var(--color-accent);
+}
+
+.settings-index__desc {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+/* A row that acts in place (theme control) — not a link, so no link hover. */
+.settings-index__row--static:hover {
+  border-color: var(--color-border);
+}
+
+.settings-index__row .theme-select {
+  justify-self: start;
+}

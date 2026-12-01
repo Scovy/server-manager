@@ -2,7 +2,15 @@
   display: flex;
   flex-direction: column;
   height: 280px;
-  padding: var(--space-md);
+  padding: var(--space-md) var(--space-lg);
+  /* shortcut: .card hover still glows via the dark-theme token; instrument
+   * surfaces stay flat until the foundation pass re-points .card */
+  box-shadow: none;
+  transition: border-color var(--transition-base);
+}
+
+.metric-chart:hover {
+  box-shadow: none;
 }
 
 .metric-chart__header {
@@ -45,9 +53,10 @@
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   padding: 1px var(--space-sm);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .metric-chart__container {

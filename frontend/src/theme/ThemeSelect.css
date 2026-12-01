@@ -1,0 +1,106 @@
+/* ThemeSelect — segmented radio group on the municipal pattern:
+ * hairline box, quiet options, the chosen one grounded in the acting teal
+ * (with the theme-appropriate on-accent ink from the shared tokens). */
+
+.theme-select {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+/* Settings pairs the control with a visible row heading; the legend keeps
+ * the fieldset's accessible name without doubling the visible title. */
+.theme-select__legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.theme-select__options {
+  display: inline-flex;
+  align-items: stretch;
+  align-self: start;
+  flex-wrap: wrap;
+  max-width: 100%;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-card);
+}
+
+/* The radio itself stays in the a11y tree / focus order, unseen. */
+.theme-select__option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: var(--space-xs) var(--space-lg);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-text-primary);
+  cursor: pointer;
+  text-align: center;
+  white-space: normal; /* a long label wraps inside its own box, never overflows */
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.theme-select__option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.theme-select__option:hover {
+  background: var(--color-bg-hover);
+}
+
+.theme-select__option:has(input:checked) {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-weight: 600;
+}
+
+.theme-select__option:focus-within {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* Settings rows run ~240px at 320px; tighten so every option keeps its
+ * label inside its own box (the group wraps long options to new rows). */
+@media (max-width: 560px) {
+  .theme-select__option {
+    padding-inline: var(--space-md);
+  }
+}
+
+/* Touch targets meet 44px on coarse pointers, like every other control. */
+@media (pointer: coarse) {
+  .theme-select__option {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-select__option {
+    transition: none;
+  }
+}

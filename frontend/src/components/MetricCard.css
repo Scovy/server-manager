@@ -1,18 +1,11 @@
-.metric-card {
-  display: flex;
-  align-items: center;
-  gap: var(--space-md);
-  position: relative;
-  overflow: hidden;
-  transition: all var(--transition-base);
-  cursor: default;
-}
+/* One reading segment of the dashboard readings strip (no card chrome:
+ * the strip supplies the surface, hairline rules come from the grid). */
 
-.metric-card__icon {
-  font-size: 2rem;
-  line-height: 1;
-  flex-shrink: 0;
-  filter: drop-shadow(0 0 8px rgba(99, 102, 241, 0.4));
+.metric-card {
+  display: block;
+  padding: var(--space-md) var(--space-lg);
+  background: var(--color-bg-card);
+  min-width: 0;
 }
 
 .metric-card__body {
@@ -32,11 +25,12 @@
 }
 
 .metric-card__value {
-  font-size: var(--text-2xl);
+  font-size: var(--text-xl);
   font-weight: 700;
   color: var(--color-text-primary);
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
+  transition: color var(--transition-fast);
 }
 
 .metric-card__unit {
@@ -48,21 +42,50 @@
 
 .metric-card__loading {
   color: var(--color-text-muted);
-  animation: pulse 1.5s ease-in-out infinite;
 }
 
 .metric-card__subtitle {
   font-size: var(--text-xs);
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
-/* Native meter bar (disk usage) */
+/* Native meter bar (disk usage). Full custom styling: appearance:none
+ * plus per-vendor pseudos, never grouped in one rule (an unknown
+ * pseudo-element voids the whole selector in the other engines). The
+ * fill color follows the card's own status class; low/high/optimum stay
+ * on the element for assistive semantics. */
 .metric-card__meter {
+  appearance: none;
   display: block;
   width: 100%;
-  height: 8px;
+  height: 6px;
   margin-top: var(--space-xs);
+  background: var(--color-border);
+  border: 0 solid;
+}
+
+/* WebKit/Blink: track + state fill share the status-driven color. */
+.metric-card__meter::-webkit-meter-bar {
+  background: var(--color-border);
+}
+
+.metric-card__meter::-webkit-meter-optimum-value {
+  background: var(--meter-fill, var(--color-success));
+}
+
+.metric-card__meter::-webkit-meter-suboptimal-value {
+  background: var(--meter-fill, var(--color-success));
+}
+
+.metric-card__meter::-webkit-meter-even-less-good-value {
+  background: var(--meter-fill, var(--color-success));
+}
+
+/* Firefox: single bar pseudo, same color. */
+.metric-card__meter::-moz-meter-bar {
+  background: var(--meter-fill, var(--color-success));
 }
 
 /* Extra chip row under the subtitle */
@@ -73,41 +96,22 @@
   margin-top: 2px;
 }
 
-/* Status indicator strip on the right edge */
-.metric-card__indicator {
-  position: absolute;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
-  background: var(--color-border);
-  transition: background var(--transition-base);
+/* Status variants: value ink stays petrol when fine; thresholds turn
+ * amber then rust. No edge strips, no shadows. */
+.metric-card--ok {
+  --meter-fill: var(--dash-teal);
 }
 
-/* Status variants */
-.metric-card--ok .metric-card__indicator {
-  background: var(--color-success);
-  box-shadow: 0 0 8px rgba(34, 197, 94, 0.5);
-}
-
-.metric-card--ok .metric-card__value {
-  color: var(--color-success);
-}
-
-.metric-card--warning .metric-card__indicator {
-  background: var(--color-warning);
-  box-shadow: 0 0 8px rgba(245, 158, 11, 0.5);
+.metric-card--warning {
+  --meter-fill: var(--color-warning);
 }
 
 .metric-card--warning .metric-card__value {
   color: var(--color-warning);
 }
 
-.metric-card--danger .metric-card__indicator {
-  background: var(--color-danger);
-  box-shadow: 0 0 8px rgba(239, 68, 68, 0.5);
-  animation: pulse 1s ease-in-out infinite;
+.metric-card--danger {
+  --meter-fill: var(--color-danger);
 }
 
 .metric-card--danger .metric-card__value {

@@ -1,0 +1,184 @@
+/* Shared operational chrome for Containers, Storage, Domains, Backup and
+   Marketplace. Color and control roles come from the global tokens in
+   index.css, which the shell maintains; these pages only own structure. */
+
+.ops-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+
+/* ── Page heading ──────────────────────────────────── */
+.ops-head__title {
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.ops-head__lede {
+  margin: 0 0 var(--space-sm);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+/* ── Flat toolbar: transparent controls, no chrome of its own ── */
+.ops-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+/* ── Ruled operational section ──────────────────────── */
+.ops-section {
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+}
+
+.ops-section__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.ops-section__title {
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.ops-section__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  padding: var(--space-md);
+}
+
+.ops-section__hint {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* Sub-section heads inside a section body are separated by a rule,
+   not nested in new boxes. */
+.ops-subhead {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  padding-bottom: var(--space-xs);
+  border-bottom: 1px solid var(--color-border);
+}
+
+/* ── Status notices: full semantic border, semantic ink ── */
+.ops-note {
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.ops-note--error {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.ops-note--ok {
+  border-color: var(--color-success);
+  color: var(--color-success);
+}
+
+.ops-note--warn {
+  border-color: var(--color-warning);
+  color: var(--color-warning);
+}
+
+/* ── Named, keyboard-scrollable overflow regions ──────
+   The only horizontal overflow on these pages; everything else fits. */
+.ops-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.ops-scroll:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+/* ── Semantic data tables ───────────────────────────── */
+.ops-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.ops-table th {
+  padding: var(--space-xs) var(--space-sm);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-align: left;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ops-table td {
+  padding: var(--space-sm);
+  border-bottom: 1px solid var(--color-border);
+  font-size: var(--text-sm);
+}
+
+.ops-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* ── Ruled facts strip (definition-style summaries) ── */
+.ops-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-sm) var(--space-lg);
+}
+
+.ops-fact__label {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ops-fact__value {
+  margin-top: 2px;
+  font-size: var(--text-base);
+  font-weight: 600;
+  word-break: break-word;
+}
+
+@media (min-width: 900px) {
+  .ops-facts > * + * {
+    border-left: 1px solid var(--color-border);
+    padding-left: var(--space-lg);
+  }
+}
+
+/* ── Shared empty-state line ────────────────────────── */
+.ops-empty {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* ── Phones (down to 320px) ─────────────────────────── */
+@media (max-width: 560px) {
+  .ops-section__head,
+  .ops-section__body {
+    padding: var(--space-sm);
+  }
+
+  .ops-facts {
+    gap: var(--space-sm) var(--space-md);
+  }
+}

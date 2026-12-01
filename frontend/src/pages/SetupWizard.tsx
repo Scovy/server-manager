@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { initializeSetup, preflightSetup } from '../api/setupApi';
+import { preflightSetup, initializeSetup } from '../api/setupApi';
 import type { SetupPreflightResult, SetupRequest } from '../types/setup';
 import './SetupWizard.css';
 
@@ -22,6 +22,12 @@ function isIpOrLocalDomain(value: string): boolean {
   return false;
 }
 
+/**
+ * SetupWizard — first installation setup, composed as a municipal service
+ * bulletin: a petrol masthead over one printed sheet that carries the
+ * configuration form and the preflight inspection ledger. Setup logic,
+ * payloads, and API behavior are unchanged.
+ */
 export default function SetupWizard({ onInitialized }: SetupWizardProps) {
   const initialDomain = window.location.hostname || 'localhost';
   const [domain, setDomain] = useState(initialDomain);
@@ -86,122 +92,139 @@ export default function SetupWizard({ onInitialized }: SetupWizardProps) {
   }
 
   return (
-    <div className="setup-page animate-fade-in">
-      <div className="setup-shell card">
-        <div className="setup-header">
-          <h1>First Installation Setup</h1>
-          <p>Configure domain, HTTPS, and core startup settings.</p>
-        </div>
+    <div className="setup-page">
+      <div className="setup-bulletin">
+        <header className="setup-masthead">
+          <h1 className="setup-masthead__title">First Installation Setup</h1>
+          <p className="setup-masthead__subtitle">Configure domain, HTTPS, and core startup settings.</p>
+        </header>
 
-        {error ? <div className="setup-notice setup-notice--error">{error}</div> : null}
-        {message ? <div className="setup-notice setup-notice--success">{message}</div> : null}
-        {localDomain ? (
-          <div className="setup-notice setup-notice--warn">
-            Local/IP address detected. HTTPS will use Caddy&apos;s local certificate authority.
-            Browser warnings are expected until that local CA is trusted on your client device.
-          </div>
-        ) : null}
+        <div className="setup-sheet">
+          {error ? (
+            <div className="notice notice--error" role="alert">
+              <span className="notice__stamp notice__stamp--error">Error</span>
+              {error}
+            </div>
+          ) : null}
+          {message ? (
+            <div className="notice notice--success" role="status">
+              <span className="notice__stamp notice__stamp--success">Success</span>
+              {message}
+            </div>
+          ) : null}
+          {localDomain ? (
+            <div className="notice notice--warning" role="note">
+              <span className="notice__stamp notice__stamp--warning">Warning</span>
+              Local/IP address detected. HTTPS will use Caddy&apos;s local certificate authority.
+              Browser warnings are expected until that local CA is trusted on your client device.
+            </div>
+          ) : null}
 
-        <div className="setup-grid">
-          <label>
-            Domain
-            <input
-              className="input"
-              value={domain}
-              onChange={(e) => setDomain(e.target.value)}
-              placeholder="home.example.com"
-            />
-          </label>
+          <div className="setup-grid">
+            <label>
+              Domain
+              <input
+                className="input"
+                value={domain}
+                onChange={(e) => setDomain(e.target.value)}
+                placeholder="home.example.com"
+              />
+            </label>
 
-          <label>
-            ACME Email
-            <input
-              className="input"
-              value={acmeEmail}
-              onChange={(e) => setAcmeEmail(e.target.value)}
-              placeholder="admin@example.com"
-            />
-          </label>
+            <label>
+              ACME Email
+              <input
+                className="input"
+                value={acmeEmail}
+                onChange={(e) => setAcmeEmail(e.target.value)}
+                placeholder="admin@example.com"
+              />
+            </label>
 
-          <label className="setup-checkbox">
-            <input
-              type="checkbox"
-              checked={enableHttps}
-              onChange={(e) => setEnableHttps(e.target.checked)}
-            />
-            Enable HTTPS (recommended)
-          </label>
+            <label className="setup-checkbox">
+              <input
+                type="checkbox"
+                checked={enableHttps}
+                onChange={(e) => setEnableHttps(e.target.checked)}
+              />
+              Enable HTTPS (recommended)
+            </label>
 
-          <label className="setup-checkbox">
-            <input
-              type="checkbox"
-              checked={useStaging}
-              onChange={(e) => setUseStaging(e.target.checked)}
-              disabled={!enableHttps}
-            />
-            Use ACME staging (testing only)
-          </label>
+            <label className="setup-checkbox">
+              <input
+                type="checkbox"
+                checked={useStaging}
+                onChange={(e) => setUseStaging(e.target.checked)}
+                disabled={!enableHttps}
+              />
+              Use ACME staging (testing only)
+            </label>
 
-          <label className="setup-full">
-            CORS Origins (comma-separated)
-            <textarea
-              className="input setup-cors"
-              value={corsOrigins}
-              onChange={(e) => setCorsOrigins(e.target.value)}
-            />
-          </label>
-        </div>
-
-        <div className="setup-actions">
-          <button className="btn btn-secondary" onClick={() => void runPreflight()} disabled={running || saving}>
-            {running ? 'Checking...' : 'Run Preflight'}
-          </button>
-          <button className="btn btn-primary" onClick={() => void runInitialize()} disabled={saving}>
-            {saving ? 'Initializing...' : 'Initialize'}
-          </button>
-        </div>
-
-        <div className="setup-results">
-          <div className="setup-results__summary">
-            <h2>Preflight Results</h2>
-            <span className="badge badge-info">{issuesSummary || 'No checks run yet'}</span>
+            <label className="setup-full">
+              CORS Origins (comma-separated)
+              <textarea
+                className="input setup-cors"
+                value={corsOrigins}
+                onChange={(e) => setCorsOrigins(e.target.value)}
+              />
+            </label>
           </div>
 
-          {preflight.errors.length > 0 ? (
-            <div className="setup-results__block setup-results__block--error">
-              <h3>Errors</h3>
-              <ul>
-                {preflight.errors.map((issue) => (
-                  <li key={`${issue.code}-${issue.message}`}>{issue.message}</li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
+          <div className="setup-actions">
+            <button className="btn btn-secondary" onClick={() => void runPreflight()} disabled={running || saving}>
+              {running ? 'Checking...' : 'Run Preflight'}
+            </button>
+            <button className="btn btn-primary" onClick={() => void runInitialize()} disabled={saving}>
+              {saving ? 'Initializing...' : 'Initialize'}
+            </button>
+          </div>
 
-          {preflight.warnings.length > 0 ? (
-            <div className="setup-results__block setup-results__block--warn">
-              <h3>Warnings</h3>
-              <ul>
-                {preflight.warnings.map((issue) => (
-                  <li key={`${issue.code}-${issue.message}`}>{issue.message}</li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
+          <hr className="setup-rule" />
 
-          {preflight.checks.length > 0 ? (
-            <div className="setup-checks">
-              {preflight.checks.map((check) => (
-                <div className="setup-checks__item" key={check.name}>
-                  <span className={`badge ${check.status === 'pass' ? 'badge-success' : check.status === 'warn' ? 'badge-warning' : 'badge-danger'}`}>
-                    {check.status}
-                  </span>
-                  <span>{check.message}</span>
-                </div>
-              ))}
+          <div className="setup-results">
+            <div className="setup-results__summary">
+              <h2>Preflight Results</h2>
+              <span className="badge badge-info">{issuesSummary || 'No checks run yet'}</span>
             </div>
-          ) : null}
+
+            {preflight.errors.length > 0 ? (
+              <div className="setup-results__block setup-results__block--error">
+                <h3>Errors</h3>
+                <ul>
+                  {preflight.errors.map((issue) => (
+                    <li key={`${issue.code}-${issue.message}`}>{issue.message}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {preflight.warnings.length > 0 ? (
+              <div className="setup-results__block setup-results__block--warn">
+                <h3>Warnings</h3>
+                <ul>
+                  {preflight.warnings.map((issue) => (
+                    <li key={`${issue.code}-${issue.message}`}>{issue.message}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {preflight.checks.length > 0 ? (
+              <div className="setup-checks">
+                {preflight.checks.map((check) => (
+                  <div className="setup-checks__item" key={check.name}>
+                    <span className={`badge ${check.status === 'pass' ? 'badge-success' : check.status === 'warn' ? 'badge-warning' : 'badge-danger'}`}>
+                      {check.status}
+                    </span>
+                    <span>{check.message}</span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
         </div>
+
+        <footer className="setup-issuing">Homelab Dashboard · Version 0.1.0</footer>
       </div>
     </div>
   );

@@ -36,8 +36,8 @@ export default function Security() {
           margin: 2,
           width: 220,
           color: {
-            dark: '#e2e8f0',
-            light: '#0000',
+            dark: '#172d35',
+            light: '#ffffff',
           },
         });
         if (!cancelled) {
@@ -160,13 +160,15 @@ export default function Security() {
         </div>
 
         {error ? (
-          <div className="security-card__notice security-card__notice--error" role="alert">
+          <div className="notice notice--error" role="alert">
+            <span className="notice__stamp notice__stamp--error">Error</span>
             {error}
           </div>
         ) : null}
 
         {message && !error ? (
-          <div className="security-card__notice security-card__notice--success" role="status">
+          <div className="notice notice--success" role="status">
+            <span className="notice__stamp notice__stamp--success">Success</span>
             {message}
           </div>
         ) : null}

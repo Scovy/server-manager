@@ -9,13 +9,14 @@
  * - /marketplace — App marketplace (placeholder)
  * - /domains — Domain and SSL management (placeholder)
  * - /backup — Backup & Restore
- * - /security — Security & audit log (placeholder)
- * - /settings — Dashboard settings (placeholder)
+ * - /security — Security: two-factor authentication management
+ * - /settings — Settings index linking to existing configuration surfaces
  */
 
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './auth/AuthContext';
+import { LanguageProvider, EnUntilTranslated, useI18n } from './i18n/LanguageProvider';
 import MainLayout from './layouts/MainLayout';
 import { fetchSetupStatus } from './api/setupApi';
 import Login from './pages/Login';
@@ -27,7 +28,9 @@ import Marketplace from './pages/Marketplace';
 import Domains from './pages/Domains';
 import Backup from './pages/Backup';
 import Security from './pages/Security';
+import Settings from './pages/Settings';
 import SetupWizard from './pages/SetupWizard';
+import './App.css';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -39,31 +42,27 @@ const queryClient = new QueryClient({
   },
 });
 
-/**
- * Placeholder page component for routes not yet implemented.
- */
-function ComingSoon({ title }: { title: string }) {
-  return (
-    <div>
-      <h1 style={{ fontSize: 'var(--text-3xl)', fontWeight: 700, marginBottom: 'var(--space-md)' }}>
-        {title}
-      </h1>
-      <div className="card">
-        <p style={{ color: 'var(--color-text-secondary)' }}>
-          🚧 This page will be implemented in a future phase.
-        </p>
-      </div>
-    </div>
-  );
-}
-
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <AppRoutes />
-      </AuthProvider>
+      <LanguageProvider>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </LanguageProvider>
     </QueryClientProvider>
+  );
+}
+
+/** Boot plates stay English until localized; mark them under a Polish page. */
+function Boot({ role, children }: { role?: 'status'; children: React.ReactNode }) {
+  const { lang } = useI18n();
+  return (
+    <div className="boot">
+      <div className="boot__plate" role={role} lang={lang === 'pl' ? 'en' : undefined}>
+        {children}
+      </div>
+    </div>
   );
 }
 
@@ -76,25 +75,24 @@ function AppRoutes() {
 
   if (isLoading) {
     return (
-      <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '1rem' }}>
-        <div className="card">Checking setup status...</div>
-      </div>
+      <Boot role="status">
+        <p className="boot__wordmark">Homelab Dashboard</p>
+        <p className="boot__message">Checking setup status...</p>
+      </Boot>
     );
   }
 
   if (error) {
     return (
-      <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '1rem' }}>
-        <div className="card" style={{ display: 'grid', gap: '1rem', maxWidth: 520 }}>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 700 }}>Setup status unavailable</h1>
-          <p style={{ color: 'var(--color-text-secondary)' }}>
-            {error instanceof Error ? error.message : 'Could not reach backend setup endpoint.'}
-          </p>
-          <button className="btn btn-primary" onClick={() => void refetch()}>
-            Retry
-          </button>
-        </div>
-      </div>
+      <Boot>
+        <h1 className="boot__title">Setup status unavailable</h1>
+        <p className="boot__message" role="alert">
+          {error instanceof Error ? error.message : 'Could not reach backend setup endpoint.'}
+        </p>
+        <button className="btn btn-primary" onClick={() => void refetch()}>
+          Retry
+        </button>
+      </Boot>
     );
   }
 
@@ -103,9 +101,10 @@ function AppRoutes() {
 
   if (initialized && authLoading) {
     return (
-      <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '1rem' }}>
-        <div className="card">Restoring session...</div>
-      </div>
+      <Boot role="status">
+        <p className="boot__wordmark">Homelab Dashboard</p>
+        <p className="boot__message">Restoring session...</p>
+      </Boot>
     );
   }
 
@@ -113,9 +112,9 @@ function AppRoutes() {
     <BrowserRouter>
       {!initialized ? (
         <Routes>
-          <Route path="/setup" element={<SetupWizard onInitialized={async () => {
+          <Route path="/setup" element={<EnUntilTranslated><SetupWizard onInitialized={async () => {
             await refetch();
-          }} />} />
+          }} /></EnUntilTranslated>} />
           <Route path="*" element={<Navigate to="/setup" replace />} />
         </Routes>
       ) : (
@@ -127,9 +126,9 @@ function AppRoutes() {
               user ? (
                 <Navigate to="/dashboard" replace />
               ) : needsAdminSetup ? (
-                <CreateAccount onCreated={async () => {
+                <EnUntilTranslated><CreateAccount onCreated={async () => {
                   await refetch();
-                }} />
+                }} /></EnUntilTranslated>
               ) : (
                 <Navigate to="/login" replace />
               )
@@ -143,7 +142,7 @@ function AppRoutes() {
               ) : needsAdminSetup ? (
                 <Navigate to="/create-account" replace />
               ) : (
-                <Login />
+                <EnUntilTranslated><Login /></EnUntilTranslated>
               )
             }
           />
@@ -157,7 +156,7 @@ function AppRoutes() {
             <Route path="/domains" element={<Domains />} />
             <Route path="/backup" element={<Backup />} />
             <Route path="/security" element={<Security />} />
-            <Route path="/settings" element={<ComingSoon title="Settings" />} />
+            <Route path="/settings" element={<Settings />} />
           </Route>
 
           {/* Default redirect */}
@@ -174,11 +173,12 @@ function AppRoutes() {
 function ProtectedLayout() {
   const { user, loading } = useAuth();
   const location = useLocation();
+  const { lang } = useI18n();
 
   if (loading) {
     return (
       <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '1rem' }}>
-        <div className="card">Restoring session...</div>
+        <div className="card" lang={lang === 'pl' ? 'en' : undefined}>Restoring session...</div>
       </div>
     );
   }

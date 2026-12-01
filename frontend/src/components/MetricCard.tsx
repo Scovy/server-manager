@@ -1,18 +1,20 @@
 /**
- * MetricCard — displays a single system metric with live value and status color.
+ * MetricCard — one reading segment inside the dashboard readings strip.
  *
- * Color coding:
- *  - green (success) : value < warning threshold
- *  - yellow (warning): value >= warning threshold
- *  - red (danger)    : value >= danger threshold
+ * A flat ledger cell, not a hero tile: small caps label, one large
+ * tabular value and an optional context line. Status coloring:
+ *  - value < warning threshold: ink (petrol)
+ *  - value >= warning threshold: amber
+ *  - value >= danger threshold: rust
+ * `value === null` renders an em dash — unavailable is never zero.
  */
 
 import type { ReactNode } from 'react';
+import { useI18n } from '../i18n/LanguageProvider';
+import { fill } from '../i18n/dictionary';
 import './MetricCard.css';
 
 interface MetricCardProps {
-  /** Emoji or Unicode icon shown on the left. */
-  icon: string;
   /** Card label, e.g. "CPU Usage". */
   label: string;
   /** Primary numeric value to display (percentage or other); null while unavailable. */
@@ -25,9 +27,9 @@ interface MetricCardProps {
   meterPercent?: number | null;
   /** Optional extra line under the subtitle (e.g. status chips). */
   below?: ReactNode;
-  /** Percentage at which the card turns yellow (default 70). */
+  /** Percentage at which the value turns amber (default 70). */
   warnThreshold?: number;
-  /** Percentage at which the card turns red (default 90). */
+  /** Percentage at which the value turns rust (default 90). */
   dangerThreshold?: number;
 }
 
@@ -39,7 +41,6 @@ function getStatusClass(value: number | null, warn: number, danger: number): str
 }
 
 export default function MetricCard({
-  icon,
   label,
   value,
   unit = '%',
@@ -50,16 +51,16 @@ export default function MetricCard({
   dangerThreshold = 90,
 }: MetricCardProps) {
   const statusClass = getStatusClass(value, warnThreshold, dangerThreshold);
+  const { dict, formatNumber } = useI18n();
 
   return (
-    <article className={`card metric-card ${statusClass}`} role="region" aria-label={label}>
-      <div className="metric-card__icon" aria-hidden="true">{icon}</div>
+    <article className={`metric-card ${statusClass}`} role="region" aria-label={label}>
       <div className="metric-card__body">
         <span className="metric-card__label">{label}</span>
         <span className="metric-card__value">
           {value !== null ? (
             <>
-              {Number.isInteger(value) ? String(value) : value.toFixed(1)}
+              {formatNumber(value, Number.isInteger(value) ? 0 : 1)}
               {unit && <span className="metric-card__unit">{unit}</span>}
             </>
           ) : (
@@ -76,12 +77,11 @@ export default function MetricCard({
             high={dangerThreshold}
             optimum={0}
             value={meterPercent}
-            aria-label={`${label}: ${meterPercent} percent used`}
+            aria-label={fill(dict.cardMeterAria, { label, v: formatNumber(meterPercent, 0) })}
           />
         )}
         {below && <div className="metric-card__below">{below}</div>}
       </div>
-      <div className="metric-card__indicator" aria-hidden="true" />
     </article>
   );
 }

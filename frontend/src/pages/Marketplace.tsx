@@ -47,6 +47,7 @@ export default function Marketplace() {
   });
 
   const countLabel = useMemo(() => `${items.length} template${items.length === 1 ? '' : 's'}`, [items]);
+  const hasFilters = search.trim() !== '' || category !== 'all';
 
   function envMapToText(env: Record<string, string>): string {
     return Object.entries(env)
@@ -172,21 +173,19 @@ export default function Marketplace() {
   }
 
   return (
-    <div className="marketplace-page animate-fade-in">
-      <div className="marketplace-page__header">
-        <div>
-          <h1 className="marketplace-page__title">Marketplace</h1>
-          <p className="marketplace-page__subtitle">Deploy prebuilt homelab apps with one click.</p>
-        </div>
-        <span className="badge badge-info">{countLabel}</span>
+    <div className="ops-page">
+      <div className="ops-head">
+        <h1 className="ops-head__title">Marketplace</h1>
+        <p className="ops-head__lede">Deploy prebuilt homelab apps with one click.</p>
       </div>
 
-      <div className="marketplace-filters card">
+      <div className="ops-toolbar">
         <input
-          className="input"
+          className="input marketplace-search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search templates..."
+          aria-label="Search templates"
         />
         <div className="marketplace-filters__chips">
           {categories.map((item) => (
@@ -194,6 +193,7 @@ export default function Marketplace() {
               key={item}
               className={`btn ${category === item ? 'btn-primary' : 'btn-secondary'}`}
               onClick={() => setCategory(item)}
+              aria-pressed={category === item}
             >
               {item}
             </button>
@@ -201,30 +201,30 @@ export default function Marketplace() {
         </div>
       </div>
 
-      {error ? (
-        <div className="marketplace-page__notice marketplace-page__notice--error">
-          {error instanceof Error ? error.message : 'Failed to load marketplace'}
+      {deployError ? (
+        <div className="ops-note ops-note--error" role="alert">
+          {deployError}
         </div>
       ) : null}
-      {deployError ? (
-        <div className="marketplace-page__notice marketplace-page__notice--error">{deployError}</div>
-      ) : null}
       {deployMessage ? (
-        <div className="marketplace-page__notice marketplace-page__notice--success">{deployMessage}</div>
+        <div className="ops-note ops-note--ok" role="status">
+          {deployMessage}
+        </div>
       ) : null}
       {removeMessage ? (
-        <div className="marketplace-page__notice marketplace-page__notice--success">{removeMessage}</div>
+        <div className="ops-note ops-note--ok" role="status">
+          {removeMessage}
+        </div>
       ) : null}
       {preflightErrors.length > 0 ? (
-        <div className="marketplace-page__notice marketplace-page__notice--error">
+        <div className="ops-note ops-note--error" role="alert">
           {preflightErrors.join(' ')}
         </div>
       ) : null}
-      {isLoading ? <div className="card">Loading templates...</div> : null}
 
-      <section className="card marketplace-installed">
-        <div className="marketplace-installed__header">
-          <h2>Installed Apps</h2>
+      <section className="ops-section">
+        <div className="ops-section__head">
+          <h2 className="ops-section__title">Installed Apps</h2>
           <label className="marketplace-installed__purge">
             <input
               type="checkbox"
@@ -234,117 +234,146 @@ export default function Marketplace() {
             Purge app files on remove
           </label>
         </div>
-        {loadingInstalled ? <p>Loading installed apps...</p> : null}
-        {!loadingInstalled && installedApps.length === 0 ? <p>No installed apps yet.</p> : null}
-        {!loadingInstalled && installedApps.length > 0 ? (
-          <div className="marketplace-installed__list">
-            {installedApps.map((app) => (
-              <div className="marketplace-installed__item" key={app.id}>
-                <div>
-                  <h3>{app.app_name}</h3>
-                  <p>
-                    {app.template_id} on port {app.host_port} ({app.status})
-                  </p>
-                </div>
-                <button
-                  className="btn btn-secondary"
-                  onClick={() => void handleRemove(app.app_name)}
-                  disabled={removingAppName === app.app_name}
-                >
-                  {removingAppName === app.app_name ? 'Removing...' : 'Remove'}
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : null}
-      </section>
-
-      {!isLoading && items.length === 0 ? (
-        <div className="card">No templates match the current filters.</div>
-      ) : null}
-
-      <div className="marketplace-grid">
-        {items.map((template) => (
-          <article className="card marketplace-card" key={template.id}>
-            <div className="marketplace-card__top">
-              <h2>{template.name}</h2>
-              <span className="badge badge-warning">{template.category}</span>
-            </div>
-            <p className="marketplace-card__description">{template.description}</p>
-            <div className="marketplace-card__meta">
-              <span>Image: {template.image}</span>
-              <span>Default Port: {template.default_port}</span>
-            </div>
-            <div className="marketplace-card__actions">
-              <a className="btn btn-secondary" href={template.homepage} target="_blank" rel="noreferrer">
-                Docs
-              </a>
-              <button className="btn btn-primary" onClick={() => startDeploy(template)}>
-                Deploy
-              </button>
-            </div>
-
-            {deployTemplateId === template.id ? (
-              <div className="marketplace-deploy">
-                <h3>Deploy {template.name}</h3>
-                <label>
-                  App Name
-                  <input
-                    className="input"
-                    value={deployAppName}
-                    onChange={(e) => setDeployAppName(e.target.value)}
-                    placeholder="my-app"
-                  />
-                </label>
-                <label>
-                  Host Port
-                  <input
-                    className="input"
-                    type="number"
-                    value={deployHostPort}
-                    onChange={(e) => setDeployHostPort(e.target.value)}
-                    min={1}
-                    max={65535}
-                  />
-                </label>
-                <label>
-                  Environment (KEY=VALUE)
-                  <textarea
-                    className="input marketplace-deploy__env"
-                    value={deployEnvText}
-                    onChange={(e) => setDeployEnvText(e.target.value)}
-                  />
-                </label>
-                <label>
-                  Volumes (VOLUME_NAME:/container/path)
-                  <textarea
-                    className="input marketplace-deploy__env"
-                    value={deployVolumesText}
-                    onChange={(e) => setDeployVolumesText(e.target.value)}
-                    placeholder="gitea_data:/data"
-                  />
-                </label>
-                <div className="marketplace-deploy__actions">
+        <div className="ops-section__body">
+          {loadingInstalled ? <p className="ops-empty">Loading installed apps...</p> : null}
+          {!loadingInstalled && installedApps.length === 0 ? (
+            <p className="ops-empty">No installed apps yet.</p>
+          ) : null}
+          {!loadingInstalled && installedApps.length > 0 ? (
+            <div className="marketplace-installed__list">
+              {installedApps.map((app) => (
+                <div className="marketplace-installed__item" key={app.id}>
+                  <div>
+                    <h3>{app.app_name}</h3>
+                    <p>
+                      {app.template_id} on port {app.host_port} ({app.status})
+                    </p>
+                  </div>
                   <button
                     className="btn btn-secondary"
-                    onClick={() => setDeployTemplateId('')}
-                    disabled={deploying}
+                    onClick={() => void handleRemove(app.app_name)}
+                    disabled={removingAppName === app.app_name}
                   >
-                    Cancel
-                  </button>
-                  <button
-                    className="btn btn-primary"
-                    onClick={() => void submitDeploy(template.id)}
-                    disabled={deploying}
-                  >
-                    {deploying ? 'Deploying...' : 'Confirm Deploy'}
+                    {removingAppName === app.app_name ? 'Removing...' : 'Remove'}
                   </button>
                 </div>
-              </div>
-            ) : null}
-          </article>
-        ))}
-      </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </section>
+
+      <section className="ops-section">
+        <div className="ops-section__head">
+          <h2 className="ops-section__title">Catalog</h2>
+          {!isLoading && !error ? <span className="badge badge-info">{countLabel}</span> : null}
+        </div>
+        <div className="ops-section__body marketplace-catalog">
+          {error ? (
+            <div className="ops-note ops-note--error" role="alert">
+              {error instanceof Error ? error.message : 'Failed to load marketplace'}
+            </div>
+          ) : isLoading ? (
+            <p className="ops-empty">Loading templates...</p>
+          ) : items.length === 0 ? (
+            <p className="ops-empty">
+              {hasFilters ? 'No templates match the current filters.' : 'No templates are available.'}
+            </p>
+          ) : (
+            <div className="marketplace-catalog__list">
+              {items.map((template) => (
+                <article className="marketplace-catalog__item" key={template.id}>
+                  <div className="marketplace-catalog__info">
+                    <div className="marketplace-catalog__titlerow">
+                      <h3>{template.name}</h3>
+                      <span className="badge badge-warning">{template.category}</span>
+                    </div>
+                    <p className="marketplace-catalog__description">{template.description}</p>
+                    <div className="marketplace-catalog__meta">
+                      <span>Image: {template.image}</span>
+                      <span>Default Port: {template.default_port}</span>
+                    </div>
+                  </div>
+                  <div className="marketplace-catalog__actions">
+                    <a
+                      className="btn btn-secondary"
+                      href={template.homepage}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Docs
+                      <span className="visually-hidden"> for {template.name}</span>
+                    </a>
+                    <button className="btn btn-primary" onClick={() => startDeploy(template)}>
+                      Deploy
+                      <span className="visually-hidden"> {template.name}</span>
+                    </button>
+                  </div>
+
+                  {deployTemplateId === template.id ? (
+                    <div className="marketplace-deploy">
+                      <h4>Deploy {template.name}</h4>
+                      <label>
+                        App Name
+                        <input
+                          className="input"
+                          value={deployAppName}
+                          onChange={(e) => setDeployAppName(e.target.value)}
+                          placeholder="my-app"
+                        />
+                      </label>
+                      <label>
+                        Host Port
+                        <input
+                          className="input"
+                          type="number"
+                          value={deployHostPort}
+                          onChange={(e) => setDeployHostPort(e.target.value)}
+                          min={1}
+                          max={65535}
+                        />
+                      </label>
+                      <label>
+                        Environment (KEY=VALUE)
+                        <textarea
+                          className="input marketplace-deploy__env"
+                          value={deployEnvText}
+                          onChange={(e) => setDeployEnvText(e.target.value)}
+                        />
+                      </label>
+                      <label>
+                        Volumes (VOLUME_NAME:/container/path)
+                        <textarea
+                          className="input marketplace-deploy__env"
+                          value={deployVolumesText}
+                          onChange={(e) => setDeployVolumesText(e.target.value)}
+                          placeholder="gitea_data:/data"
+                        />
+                      </label>
+                      <div className="marketplace-deploy__actions">
+                        <button
+                          className="btn btn-secondary"
+                          onClick={() => setDeployTemplateId('')}
+                          disabled={deploying}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          className="btn btn-primary"
+                          onClick={() => void submitDeploy(template.id)}
+                          disabled={deploying}
+                        >
+                          {deploying ? 'Deploying...' : 'Confirm Deploy'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

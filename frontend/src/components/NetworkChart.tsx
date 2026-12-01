@@ -9,6 +9,8 @@ import {
   YAxis,
 } from 'recharts';
 import { formatRate, rateUnit } from '../metrics/metricsSeries';
+import { useI18n } from '../i18n/LanguageProvider';
+import { fill } from '../i18n/dictionary';
 import './MetricChart.css';
 
 interface NetworkChartProps {
@@ -24,10 +26,6 @@ interface NetworkChartProps {
   ticks: number[];
 }
 
-function formatMinute(ts: number): string {
-  return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-
 export default function NetworkChart({
   title,
   data,
@@ -36,8 +34,14 @@ export default function NetworkChart({
   xDomain,
   ticks,
 }: NetworkChartProps) {
-  const rx = currentRx === null ? '—' : formatRate(currentRx);
-  const tx = currentTx === null ? '—' : formatRate(currentTx);
+  const { dict, locale, formatNumber } = useI18n();
+  const formatMinute = (ts: number) =>
+    new Date(ts).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+  const rx = currentRx === null ? '—' : formatRate(currentRx, formatNumber);
+  const tx = currentTx === null ? '—' : formatRate(currentTx, formatNumber);
+  // aria states null rates as unavailable; the visible '—' is display-only
+  const ariaPart = (raw: number | null, suffix: string) =>
+    raw === null ? dict.chartUnavailable : `${formatRate(raw, formatNumber)} ${suffix}`;
 
   // One shared unit for the whole Y axis keeps tick labels narrow on
   // mobile; the tooltip keeps fully formatted per-value units.
@@ -45,7 +49,8 @@ export default function NetworkChart({
   const { size, unit } = rateUnit(peak);
   const axisTick = (val: unknown) => {
     const scaled = Number(val) / size;
-    const text = scaled === 0 ? '0' : scaled < 10 ? scaled.toFixed(1) : String(Math.round(scaled));
+    // zero-digit formatting rounds; no pre-rounding needed
+    const text = scaled === 0 ? '0' : scaled < 10 ? formatNumber(scaled, 1) : formatNumber(scaled);
     return `${text} ${unit}`;
   };
 
@@ -56,12 +61,15 @@ export default function NetworkChart({
         <div className="metric-chart__meta">
           <span
             className="metric-chart__current"
-            aria-label={`Current traffic: ${currentRx === null ? 'unavailable' : `${rx} received`}, ${currentTx === null ? 'unavailable' : `${tx} sent`}`}
+            aria-label={fill(dict.chartTrafficAria, {
+              rx: ariaPart(currentRx, dict.chartReceived),
+              tx: ariaPart(currentTx, dict.chartSent),
+            })}
           >
             <span aria-hidden="true">↓ {rx}</span>
             <span aria-hidden="true">↑ {tx}</span>
           </span>
-          <span className="metric-chart__range">Last hour · per-minute peak</span>
+          <span className="metric-chart__range">{dict.chartRange}</span>
         </div>
       </header>
       <div className="metric-chart__container">
@@ -101,10 +109,10 @@ export default function NetworkChart({
               }}
               itemStyle={{ color: 'var(--color-text-primary)', fontWeight: 600 }}
               formatter={(value: unknown, name) => [
-                formatRate(Number(value) || 0),
+                formatRate(Number(value) || 0, formatNumber),
                 String(name ?? ''),
               ]}
-              labelFormatter={(ts: unknown) => new Date(Number(ts)).toLocaleTimeString()}
+              labelFormatter={(ts: unknown) => new Date(Number(ts)).toLocaleTimeString(locale)}
               labelStyle={{ color: 'var(--color-text-muted)', marginBottom: '4px' }}
             />
             <Legend
@@ -115,8 +123,8 @@ export default function NetworkChart({
             <Line
               type="monotone"
               dataKey="sent_rate"
-              name="TX (sent)"
-              stroke="var(--color-success)"
+              name={dict.chartTx}
+              stroke="var(--dash-marine)"
               strokeWidth={2}
               dot={false}
               connectNulls={false}
@@ -125,8 +133,8 @@ export default function NetworkChart({
             <Line
               type="monotone"
               dataKey="recv_rate"
-              name="RX (received)"
-              stroke="var(--color-accent)"
+              name={dict.chartRx}
+              stroke="var(--dash-teal)"
               strokeWidth={2}
               dot={false}
               connectNulls={false}

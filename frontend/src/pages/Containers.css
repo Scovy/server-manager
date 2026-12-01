@@ -1,134 +1,74 @@
-.containers-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-lg);
-}
+@import '../components/ops.css';
 
-.containers-page__header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-md);
-}
-
-.containers-page__title {
-  font-size: var(--text-3xl);
-  font-weight: 700;
-}
-
-.containers-page__subtitle {
-  color: var(--color-text-secondary);
-}
-
-.containers-page__controls {
-  display: flex;
-  align-items: center;
-  gap: var(--space-md);
-}
-
-.containers-page__toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-sm);
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-}
-
-.containers-page__refreshing {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-
-.containers-page__notice {
-  border-radius: var(--radius-md);
-  padding: var(--space-sm) var(--space-md);
-  border: 1px solid var(--color-border);
-}
-
-.containers-page__notice--error {
-  border-color: rgba(239, 68, 68, 0.4);
-  background: rgba(239, 68, 68, 0.12);
-  color: var(--color-danger);
-}
-
-.containers-page__notice--success {
-  border-color: rgba(34, 197, 94, 0.4);
-  background: rgba(34, 197, 94, 0.12);
-  color: var(--color-success);
-}
-
-.containers-page__notice--stale {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-sm);
-  border-color: rgba(245, 158, 11, 0.45);
-  background: rgba(245, 158, 11, 0.12);
-  color: var(--color-warning);
-}
-
-/* Compact full-width card for the loading / error states, instead of two
-   tall empty panels flanking a failure notice. */
-.containers-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-sm);
-}
-
-.containers-empty p {
-  margin: 0;
-  color: var(--color-text-secondary);
-}
-
+/* Compact list column, wide detail. */
 .containers-grid {
   display: grid;
-  grid-template-columns: minmax(260px, 360px) 1fr;
+  grid-template-columns: minmax(0, 300px) minmax(0, 1fr);
   gap: var(--space-lg);
+  align-items: start;
 }
 
 .containers-grid > * {
   min-width: 0;
 }
 
-.containers-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-md);
-}
-
-.containers-list__search {
-  width: 100%;
-}
-
-.containers-list__empty {
-  margin: 0;
+.containers-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font-size: var(--text-sm);
   color: var(--color-text-secondary);
+}
+
+.containers-refreshing {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* Stale banner keeps its Retry on the same line when there is room. */
+.containers-stale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.containers-error__title {
+  font-size: var(--text-lg);
 }
 
 .containers-list__items {
   display: flex;
   flex-direction: column;
-  gap: var(--space-sm);
-  overflow: auto;
+  gap: 6px;
 }
 
+/* Flat, fully bordered rows — selection reads as tint + border, never a glow. */
 .containers-list__item {
+  width: 100%;
   text-align: left;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-input);
-  padding: var(--space-sm);
+  border-radius: 2px;
+  background: transparent;
+  padding: 6px 10px;
   color: var(--color-text-primary);
+  font-size: var(--text-sm);
   cursor: pointer;
 }
 
-.containers-list__item:hover,
+.containers-list__item:hover {
+  background: var(--color-bg-hover);
+}
+
 .containers-list__item.is-active {
+  background: var(--color-accent-subtle);
   border-color: var(--color-accent);
-  box-shadow: var(--shadow-glow);
+}
+
+.containers-list__item:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
 }
 
 .containers-list__row {
@@ -138,13 +78,21 @@
   gap: var(--space-sm);
 }
 
+.containers-list__row strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
 .containers-list__meta {
   display: flex;
   justify-content: space-between;
   gap: var(--space-sm);
+  margin-top: 2px;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  margin-top: var(--space-xs);
 }
 
 /* Long image names and 64-char ids must stay inside the box on narrow screens. */
@@ -155,112 +103,105 @@
   white-space: nowrap;
 }
 
-.containers-logs-error {
-  margin: 0 0 var(--space-sm);
-  color: var(--color-danger);
-  font-size: var(--text-xs);
-}
-
-.containers-detail {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-md);
-  min-width: 0;
-}
-
-.containers-detail__stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-md);
-}
-
 .containers-detail__actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-sm);
 }
 
+/* Logs and Compose share the detail panel's width on desktop. */
 .containers-detail__split {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--space-md);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-lg);
   align-items: start;
 }
 
 .containers-detail__split > div {
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
 }
 
+/* Live output panes sit on the direction's petrol ink until the token set
+   exposes it; the compose editor above them stays a light working surface. */
 .containers-terminal {
   height: 320px;
   min-height: 320px;
   max-height: 320px;
   max-width: 100%;
-  overflow-x: auto;
-  overflow-y: auto;
+  overflow: auto;
   white-space: pre;
   overflow-wrap: normal;
   word-break: normal;
-  border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
-  background: #0b0f17;
-  color: #80ff80;
-  padding: var(--space-md);
+  border-radius: 2px;
+  background: #12343d;
+  color: #eaf0f2;
+  padding: var(--space-sm);
   font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.containers-logs-error {
+  margin: 0;
+  color: var(--color-danger);
   font-size: var(--text-xs);
 }
 
-.containers-editor {
-  min-height: 220px;
-  font-family: var(--font-mono);
+.containers-detail__path {
+  color: var(--color-text-muted);
   font-size: var(--text-xs);
-  margin-bottom: var(--space-sm);
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
+/* Compose editor working surface: theme="light" under the light scheme and
+   the bundled one-dark theme under [data-theme="dark"] (see Containers.tsx);
+   chrome colors come from the shared tokens either way. Height is capped via
+   the component's maxHeight prop; long files scroll inside the focusable
+   editor content. */
 .containers-editor-cm {
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: 2px;
   overflow: hidden;
-  margin-bottom: var(--space-sm);
 }
 
 .containers-editor-cm .cm-editor {
   min-height: 220px;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  background: #0d1321;
-  color: #e8eefc;
+  background: var(--color-bg-input);
+  color: var(--color-text-primary);
 }
 
 .containers-editor-cm .cm-scroller {
+  overflow: auto;
   font-family: var(--font-mono);
 }
 
 .containers-editor-cm .cm-gutters {
-  background: #111a2b;
-  color: #8fa3c7;
-  border-right: 1px solid #22324b;
+  background: var(--color-bg-card);
+  color: var(--color-text-muted);
+  border-right: 1px solid var(--color-border);
 }
 
 .containers-editor-cm .cm-activeLine,
 .containers-editor-cm .cm-activeLineGutter {
-  background: rgba(99, 102, 241, 0.16);
+  background: var(--color-bg-hover);
 }
 
 .containers-editor-cm .cm-cursor {
-  border-left-color: #aab8ff;
+  border-left-color: var(--color-accent);
 }
 
-.containers-editor-cm .cm-selectionBackground,
-.containers-editor-cm .cm-content ::selection {
-  background: rgba(129, 140, 248, 0.3);
-}
-
+/* .env editor grid (form controls, not tabular data). */
 .containers-env-table {
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: 2px;
   overflow: hidden;
-  margin-bottom: var(--space-sm);
 }
 
 .containers-env-table__head,
@@ -273,10 +214,12 @@
 }
 
 .containers-env-table__head {
-  background: var(--color-bg-input);
+  background: var(--color-bg-card);
+  border-bottom: 1px solid var(--color-border);
   font-size: var(--text-xs);
   color: var(--color-text-muted);
-  border-bottom: 1px solid var(--color-border);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 
 .containers-env-table__row + .containers-env-table__row {
@@ -290,6 +233,7 @@
 }
 
 .containers-env-table__empty {
+  margin: 0;
   padding: var(--space-sm);
   color: var(--color-text-muted);
   font-size: var(--text-sm);
@@ -298,27 +242,19 @@
 .exec-terminal {
   min-height: 260px;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: 2px;
   overflow: hidden;
 }
 
-.containers-detail__path {
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  margin-bottom: var(--space-sm);
+@media (min-width: 1100px) {
+  .containers-detail__split {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 1100px) {
   .containers-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .containers-detail__stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .containers-detail__split {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .containers-terminal {
@@ -328,26 +264,12 @@
   }
 }
 
-/* Phones (down to 320px): stack the header, drop the env table header row,
-   and let each env row wrap its actions to a second line. */
+/* Phones (down to 320px): stale banner stacks, terminal shrinks,
+   env rows lose the header and wrap actions to a second line. */
 @media (max-width: 560px) {
-  .containers-page__header {
-    flex-direction: column;
-  }
-
-  .containers-page__controls {
-    width: 100%;
-    flex-wrap: wrap;
-    justify-content: space-between;
-  }
-
-  .containers-page__notice--stale {
+  .containers-stale {
     align-items: flex-start;
     flex-direction: column;
-  }
-
-  .containers-detail__stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .containers-terminal {

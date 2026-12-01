@@ -130,94 +130,109 @@ export default function Backup() {
   }
 
   return (
-    <div className="backup-page animate-fade-in">
-      <div className="backup-page__header">
-        <div>
-          <h1 className="backup-page__title">Backup</h1>
-          <p className="backup-page__subtitle">
-            Create config-only or full snapshots (config + Docker volumes)
-          </p>
-        </div>
-        <div className="backup-page__actions">
-          <button className="btn btn-secondary" onClick={() => void loadBackups()} disabled={loading}>
-            Refresh
-          </button>
-          <button
-            className="btn btn-primary"
-            onClick={() => void handleCreateBackup('config')}
-            disabled={exporting}
-          >
-            {exporting ? 'Creating...' : 'Create Config Backup'}
-          </button>
-          <button
-            className="btn btn-primary"
-            onClick={() => void handleCreateBackup('full')}
-            disabled={exporting}
-          >
-            {exporting ? 'Creating...' : 'Create Full Backup'}
-          </button>
-        </div>
+    <div className="ops-page">
+      <div className="ops-head">
+        <h1 className="ops-head__title">Backup</h1>
+        <p className="ops-head__lede">
+          Create config-only or full snapshots (config + Docker volumes)
+        </p>
       </div>
 
-      {error ? <div className="backup-page__notice backup-page__notice--error">{error}</div> : null}
-      {message ? <div className="backup-page__notice backup-page__notice--success">{message}</div> : null}
+      <div className="ops-toolbar">
+        <button className="btn btn-secondary" onClick={() => void loadBackups()} disabled={loading}>
+          Refresh
+        </button>
+        <button
+          className="btn btn-primary"
+          onClick={() => void handleCreateBackup('config')}
+          disabled={exporting}
+        >
+          {exporting ? 'Creating...' : 'Create Config Backup'}
+        </button>
+        <button
+          className="btn btn-primary"
+          onClick={() => void handleCreateBackup('full')}
+          disabled={exporting}
+        >
+          {exporting ? 'Creating...' : 'Create Full Backup'}
+        </button>
+      </div>
 
-      <section className="card backup-card">
-        <h2>Restore From File</h2>
-        <p className="backup-card__helper">
-          Upload a previously exported backup archive (`.tar.gz`) from your local machine.
-        </p>
-        <div className="backup-restore">
-          <input
-            className="input"
-            type="file"
-            accept=".tar.gz,application/gzip"
-            onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)}
-          />
-          <button
-            className="btn btn-danger"
-            onClick={() => void handleRestoreBackup()}
-            disabled={restoring || !selectedFile}
-          >
-            {restoring ? 'Restoring...' : 'Restore Backup'}
-          </button>
+      {error ? (
+        <div className="ops-note ops-note--error" role="alert">
+          {error}
+        </div>
+      ) : null}
+      {message ? (
+        <div className="ops-note ops-note--ok" role="status">
+          {message}
+        </div>
+      ) : null}
+
+      <section className="ops-section">
+        <div className="ops-section__head">
+          <h2 className="ops-section__title">Restore From File</h2>
+        </div>
+        <div className="ops-section__body">
+          <p className="ops-section__hint">
+            Upload a previously exported backup archive (`.tar.gz`) from your local machine.
+          </p>
+          <div className="backup-restore">
+            <input
+              className="input"
+              type="file"
+              accept=".tar.gz,application/gzip"
+              onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)}
+            />
+            <button
+              className="btn btn-danger"
+              onClick={() => void handleRestoreBackup()}
+              disabled={restoring || !selectedFile}
+            >
+              {restoring ? 'Restoring...' : 'Restore Backup'}
+            </button>
+          </div>
         </div>
       </section>
 
-      <section className="card backup-card">
-        <h2>Available Backups</h2>
-        <div className="backup-table-wrap">
-          <table className="backup-table">
-            <thead>
-              <tr>
-                <th>Filename</th>
-                <th>Size</th>
-                <th>Updated</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {backups.map((backup) => (
-                <tr key={backup.filename}>
-                  <td>{backup.filename}</td>
-                  <td>{formatBytes(backup.size_bytes)}</td>
-                  <td>{formatDate(backup.updated_at)}</td>
-                  <td>
-                    <button
-                      className="btn btn-danger"
-                      onClick={() => void handleDeleteBackup(backup.filename)}
-                    >
-                      Delete
-                    </button>
-                  </td>
+      <section className="ops-section">
+        <div className="ops-section__head">
+          <h2 className="ops-section__title">Available Backups</h2>
+        </div>
+        <div className="ops-section__body">
+          <div className="ops-scroll" role="region" aria-label="Backups table" tabIndex={0}>
+            <table className="ops-table backup-table">
+              <thead>
+                <tr>
+                  <th scope="col">Filename</th>
+                  <th scope="col">Size</th>
+                  <th scope="col">Updated</th>
+                  <th scope="col">Actions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {backups.map((backup) => (
+                  <tr key={backup.filename}>
+                    <td>{backup.filename}</td>
+                    <td>{formatBytes(backup.size_bytes)}</td>
+                    <td>{formatDate(backup.updated_at)}</td>
+                    <td>
+                      <button
+                        className="btn btn-danger"
+                        onClick={() => void handleDeleteBackup(backup.filename)}
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           {!loading && backups.length === 0 ? (
-            <p className="backup-empty">No backups found.</p>
+            <p className="ops-empty">No backups found.</p>
           ) : null}
-          {loading ? <p className="backup-empty">Loading backups...</p> : null}
+          {loading ? <p className="ops-empty">Loading backups...</p> : null}
         </div>
       </section>
     </div>

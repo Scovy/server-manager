@@ -29,7 +29,11 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock('eventsource', () => ({ EventSource: h.FakeEventSource }));
-vi.mock('@uiw/react-codemirror', () => ({ default: () => null }));
+vi.mock('@uiw/react-codemirror', () => ({
+  default: (props: { maxHeight?: string }) => (
+    <div data-testid="compose-editor" data-max-height={props.maxHeight ?? ''} />
+  ),
+}));
 vi.mock('@codemirror/lang-yaml', () => ({ yaml: () => [] }));
 vi.mock('../components/ExecTerminal', () => ({
   default: (props: { containerId: string }) => (
@@ -361,6 +365,56 @@ describe('detail 404 recovery', () => {
     ).not.toBeInTheDocument();
     // The list itself stays untouched.
     expect(screen.getByText('nginx')).toBeInTheDocument();
+  });
+});
+
+describe('.env availability', () => {
+  it('skips the env request when the Compose project does not resolve on the server', async () => {
+    vi.mocked(fetchContainers).mockResolvedValue([makeItem('a1', 'nginx')]);
+    vi.mocked(fetchCompose).mockRejectedValueOnce(new Error('Compose project directory not found'));
+    render(<Containers />);
+
+    const detail = await screen.findByTestId('containers-detail');
+    await waitFor(() => expect(fetchCompose).toHaveBeenCalledWith('a1'));
+    // A guaranteed 404 (shared precondition) — the env request never fires.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(fetchEnvText).not.toHaveBeenCalled();
+    expect(
+      within(detail).getByText(
+        'No .env file to edit: this container is not part of a Compose project on the server.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(detail).queryByText('No variables found.')).not.toBeInTheDocument();
+    expect(
+      within(detail).getByText('Compose path not available for this container'),
+    ).toBeInTheDocument();
+    // Loading finished; the placeholder didn't stick around.
+    expect(within(detail).queryByText('Loading container details…')).not.toBeInTheDocument();
+  });
+
+  it('labels the documented "project has no .env file" 404 instead of an ambiguous editor', async () => {
+    vi.mocked(fetchContainers).mockResolvedValue([makeItem('a1', 'nginx')]);
+    vi.mocked(fetchEnvText).mockRejectedValueOnce(
+      new Error('.env file not found for compose project'),
+    );
+    render(<Containers />);
+
+    const detail = await screen.findByTestId('containers-detail');
+    await waitFor(() =>
+      expect(
+        within(detail).getByText('No .env file for this Compose project on the server.'),
+      ).toBeInTheDocument(),
+    );
+    expect(within(detail).queryByText('No variables found.')).not.toBeInTheDocument();
+  });
+});
+
+describe('compose editor', () => {
+  it('caps the editor height so long Compose files scroll inside it', async () => {
+    vi.mocked(fetchContainers).mockResolvedValue([makeItem('a1', 'nginx')]);
+    render(<Containers />);
+
+    expect(await screen.findByTestId('compose-editor')).toHaveAttribute('data-max-height', '22rem');
   });
 });
 

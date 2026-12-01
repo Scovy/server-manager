@@ -65,175 +65,195 @@ export default function Domains() {
   }
 
   return (
-    <div className="domains-page animate-fade-in">
-      <div className="domains-page__header">
-        <div>
-          <h1 className="domains-page__title">Domains & SSL</h1>
-          <p className="domains-page__subtitle">
-            Inspect base domain setup, certificate health, and marketplace routes.
-          </p>
-        </div>
-        <div className="domains-page__actions">
-          <button
-            className="btn btn-secondary"
-            onClick={() => setLiveChecks((value) => !value)}
-            disabled={isLoading || isRefetching}
-          >
-            {liveChecks ? 'Disable Live Checks' : 'Enable Live Checks'}
-          </button>
-          <button
-            className="btn btn-secondary"
-            onClick={() => void refetch()}
-            disabled={isLoading || isRefetching}
-          >
-            {isRefetching ? 'Refreshing...' : 'Refresh'}
-          </button>
-          <button className="btn btn-primary" onClick={() => void handleSyncRoutes()} disabled={syncing}>
-            {syncing ? 'Syncing...' : 'Sync Caddy Routes'}
-          </button>
-        </div>
+    <div className="ops-page">
+      <div className="ops-head">
+        <h1 className="ops-head__title">Domains &amp; SSL</h1>
+        <p className="ops-head__lede">
+          Inspect base domain setup, certificate health, and marketplace routes.
+        </p>
+      </div>
+
+      <div className="ops-toolbar">
+        <button
+          className="btn btn-secondary"
+          onClick={() => setLiveChecks((value) => !value)}
+          disabled={isLoading || isRefetching}
+        >
+          {liveChecks ? 'Disable Live Checks' : 'Enable Live Checks'}
+        </button>
+        <button
+          className="btn btn-secondary"
+          onClick={() => void refetch()}
+          disabled={isLoading || isRefetching}
+        >
+          {isRefetching ? 'Refreshing...' : 'Refresh'}
+        </button>
+        <button className="btn btn-primary" onClick={() => void handleSyncRoutes()} disabled={syncing}>
+          {syncing ? 'Syncing...' : 'Sync Caddy Routes'}
+        </button>
       </div>
 
       {error ? (
-        <div className="domains-notice domains-notice--error">
+        <div className="ops-note ops-note--error" role="alert">
           {error instanceof Error ? error.message : 'Failed to load domains'}
         </div>
       ) : null}
-      {syncError ? <div className="domains-notice domains-notice--error">{syncError}</div> : null}
-      {syncMessage ? <div className="domains-notice domains-notice--success">{syncMessage}</div> : null}
+      {syncError ? (
+        <div className="ops-note ops-note--error" role="alert">
+          {syncError}
+        </div>
+      ) : null}
+      {syncMessage ? (
+        <div className="ops-note ops-note--ok" role="status">
+          {syncMessage}
+        </div>
+      ) : null}
 
-      {isLoading ? <div className="card">Loading domain configuration...</div> : null}
+      {isLoading ? <p className="ops-empty">Loading domain configuration...</p> : null}
 
       {!isLoading && data ? (
         <>
           {!data.configured ? (
-            <div className="card domains-not-configured">
-              <h2>Domain setup not initialized</h2>
-              <p>
-                Complete first-time setup to configure base domain and HTTPS. Once configured,
-                marketplace routes and SSL checks will appear here.
-              </p>
-            </div>
+            <section className="ops-section">
+              <div className="ops-section__body">
+                <h2 className="ops-section__title">Domain setup not initialized</h2>
+                <p className="ops-section__hint">
+                  Complete first-time setup to configure base domain and HTTPS. Once configured,
+                  marketplace routes and SSL checks will appear here.
+                </p>
+              </div>
+            </section>
           ) : null}
 
-          <section className="domains-summary-grid">
-            <article className="card domains-summary-card">
-              <h3>Base Domain</h3>
-              <p className="domains-summary-card__value">{data.domain ?? 'Not configured'}</p>
-            </article>
-
-            <article className="card domains-summary-card">
-              <h3>HTTPS Mode</h3>
-              <p className="domains-summary-card__value">
-                {data.https_enabled ? 'Enabled' : 'Disabled'}
-              </p>
-              <span className={`badge ${data.https_enabled ? 'badge-success' : 'badge-warning'}`}>
-                {data.acme_staging ? 'ACME Staging' : 'ACME Production'}
-              </span>
-            </article>
-
-            <article className="card domains-summary-card">
-              <h3>ACME Email</h3>
-              <p className="domains-summary-card__value">{data.acme_email ?? 'Not configured'}</p>
-            </article>
-
-            <article className="card domains-summary-card">
-              <h3>Managed Routes</h3>
-              <p className="domains-summary-card__value">{routes.length}</p>
-              <p className="domains-summary-card__meta">{activeRoutes} certificates active</p>
-            </article>
+          <section className="ops-section">
+            <div className="ops-section__head">
+              <h2 className="ops-section__title">Configuration</h2>
+            </div>
+            <div className="ops-section__body">
+              <dl className="ops-facts">
+                <div>
+                  <dt className="ops-fact__label">Base Domain</dt>
+                  <dd className="ops-fact__value">{data.domain ?? 'Not configured'}</dd>
+                </div>
+                <div>
+                  <dt className="ops-fact__label">HTTPS Mode</dt>
+                  <dd className="ops-fact__value">
+                    {data.https_enabled ? 'Enabled' : 'Disabled'}
+                    <span className={`badge ${data.https_enabled ? 'badge-success' : 'badge-warning'}`}>
+                      {data.acme_staging ? 'ACME Staging' : 'ACME Production'}
+                    </span>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="ops-fact__label">ACME Email</dt>
+                  <dd className="ops-fact__value">{data.acme_email ?? 'Not configured'}</dd>
+                </div>
+                <div>
+                  <dt className="ops-fact__label">Managed Routes</dt>
+                  <dd className="ops-fact__value">
+                    {routes.length}
+                    <p className="ops-section__hint">{activeRoutes} certificates active</p>
+                  </dd>
+                </div>
+              </dl>
+            </div>
           </section>
 
-          <section className="card domains-runtime">
-            <h2>Caddy Runtime Files</h2>
-            <div className="domains-runtime__grid">
-              <div>
-                <span>generated_globals.caddy</span>
-                <span
-                  className={`badge ${data.caddy_runtime.generated_globals_exists ? 'badge-success' : 'badge-danger'}`}
-                >
-                  {data.caddy_runtime.generated_globals_exists ? 'present' : 'missing'}
-                </span>
-              </div>
-              <div>
-                <span>generated_site.caddy</span>
-                <span
-                  className={`badge ${data.caddy_runtime.generated_site_exists ? 'badge-success' : 'badge-danger'}`}
-                >
-                  {data.caddy_runtime.generated_site_exists ? 'present' : 'missing'}
-                </span>
-              </div>
-              <div>
-                <span>marketplace_apps.caddy</span>
-                <span
-                  className={`badge ${data.caddy_runtime.marketplace_routes_exists ? 'badge-success' : 'badge-warning'}`}
-                >
-                  {data.caddy_runtime.marketplace_routes_exists ? 'present' : 'missing'}
-                </span>
-              </div>
-              <div>
-                <span>Marketplace route entries</span>
-                <strong>{data.caddy_runtime.marketplace_route_count}</strong>
+          <section className="ops-section">
+            <div className="ops-section__head">
+              <h2 className="ops-section__title">Caddy Runtime Files</h2>
+            </div>
+            <div className="ops-section__body">
+              <div className="domains-runtime__list">
+                <div>
+                  <span className="domains-runtime__file">generated_globals.caddy</span>
+                  <span
+                    className={`badge ${data.caddy_runtime.generated_globals_exists ? 'badge-success' : 'badge-danger'}`}
+                  >
+                    {data.caddy_runtime.generated_globals_exists ? 'present' : 'missing'}
+                  </span>
+                </div>
+                <div>
+                  <span className="domains-runtime__file">generated_site.caddy</span>
+                  <span
+                    className={`badge ${data.caddy_runtime.generated_site_exists ? 'badge-success' : 'badge-danger'}`}
+                  >
+                    {data.caddy_runtime.generated_site_exists ? 'present' : 'missing'}
+                  </span>
+                </div>
+                <div>
+                  <span className="domains-runtime__file">marketplace_apps.caddy</span>
+                  <span
+                    className={`badge ${data.caddy_runtime.marketplace_routes_exists ? 'badge-success' : 'badge-warning'}`}
+                  >
+                    {data.caddy_runtime.marketplace_routes_exists ? 'present' : 'missing'}
+                  </span>
+                </div>
+                <div>
+                  <span>Marketplace route entries</span>
+                  <strong>{data.caddy_runtime.marketplace_route_count}</strong>
+                </div>
               </div>
             </div>
           </section>
 
-          <section className="card domains-routes">
-            <div className="domains-routes__header">
-              <h2>Domain Routes</h2>
+          <section className="ops-section">
+            <div className="ops-section__head">
+              <h2 className="ops-section__title">Domain Routes</h2>
               <span className="badge badge-info">
                 {liveChecks ? 'Live checks enabled' : 'Live checks disabled'}
               </span>
             </div>
-
-            {routes.length === 0 ? (
-              <p>No domain routes found yet.</p>
-            ) : (
-              <div className="domains-routes__table-wrap">
-                <table className="domains-routes__table">
-                  <thead>
-                    <tr>
-                      <th>Host</th>
-                      <th>Source</th>
-                      <th>Target</th>
-                      <th>SSL</th>
-                      <th>DNS</th>
-                      <th>Certificate</th>
-                      <th>Notes</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {routes.map((route) => (
-                      <tr key={route.host}>
-                        <td>
-                          <a
-                            href={`${data.https_enabled ? 'https' : 'http'}://${route.host}`}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            {route.host}
-                          </a>
-                        </td>
-                        <td>
-                          <span className={`badge ${route.source === 'dashboard' ? 'badge-info' : 'badge-warning'}`}>
-                            {route.source}
-                          </span>
-                        </td>
-                        <td>{route.target}</td>
-                        <td>
-                          <span className={`badge ${getSslBadgeClass(route.ssl_status)}`}>
-                            {route.ssl_status}
-                          </span>
-                        </td>
-                        <td>{formatDnsCell(route)}</td>
-                        <td>{formatCertCell(route)}</td>
-                        <td className="domains-routes__notes">{route.check_message}</td>
+            <div className="ops-section__body">
+              {routes.length === 0 ? (
+                <p className="ops-empty">No domain routes found yet.</p>
+              ) : (
+                <div className="ops-scroll" role="region" aria-label="Routes table" tabIndex={0}>
+                  <table className="ops-table domains-routes__table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Host</th>
+                        <th scope="col">Source</th>
+                        <th scope="col">Target</th>
+                        <th scope="col">SSL</th>
+                        <th scope="col">DNS</th>
+                        <th scope="col">Certificate</th>
+                        <th scope="col">Notes</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                    </thead>
+                    <tbody>
+                      {routes.map((route) => (
+                        <tr key={route.host}>
+                          <td>
+                            <a
+                              href={`${data.https_enabled ? 'https' : 'http'}://${route.host}`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {route.host}
+                            </a>
+                          </td>
+                          <td>
+                            <span className={`badge ${route.source === 'dashboard' ? 'badge-info' : 'badge-warning'}`}>
+                              {route.source}
+                            </span>
+                          </td>
+                          <td>{route.target}</td>
+                          <td>
+                            <span className={`badge ${getSslBadgeClass(route.ssl_status)}`}>
+                              {route.ssl_status}
+                            </span>
+                          </td>
+                          <td>{formatDnsCell(route)}</td>
+                          <td>{formatCertCell(route)}</td>
+                          <td className="domains-routes__notes">{route.check_message}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </section>
         </>
       ) : null}

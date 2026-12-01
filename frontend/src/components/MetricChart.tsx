@@ -15,6 +15,7 @@ import {
   YAxis,
 } from 'recharts';
 import type { ValuePoint } from '../metrics/metricsSeries';
+import { useI18n } from '../i18n/LanguageProvider';
 import './MetricChart.css';
 
 interface MetricChartProps {
@@ -22,7 +23,7 @@ interface MetricChartProps {
   title: string;
   /** Minute-bucketed samples (null value = no data in that minute). */
   data: ValuePoint[];
-  /** Primary color for the area fill and line. */
+  /** Primary color for the flat area fill and line. */
   color: string;
   /** Value unit for axis/tooltip formatting. */
   unit: string;
@@ -30,10 +31,6 @@ interface MetricChartProps {
   xDomain: [number, number];
   /** X tick positions in epoch ms. */
   ticks: number[];
-}
-
-function formatMinute(ts: number): string {
-  return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
 export default function MetricChart({
@@ -44,24 +41,19 @@ export default function MetricChart({
   xDomain,
   ticks,
 }: MetricChartProps) {
-  // Stable, page-unique gradient id derived from the title
-  const gradientId = `grad-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  const { dict, locale, formatNumber } = useI18n();
+  const formatMinute = (ts: number) =>
+    new Date(ts).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
 
   return (
     <article className="card metric-chart">
       <header className="metric-chart__header">
         <h3 className="metric-chart__title">{title}</h3>
-        <span className="metric-chart__range">Last hour · per-minute peak</span>
+        <span className="metric-chart__range">{dict.chartRange}</span>
       </header>
       <div className="metric-chart__container">
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={data} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-            <defs>
-              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor={color} stopOpacity={0.3} />
-                <stop offset="95%" stopColor={color} stopOpacity={0} />
-              </linearGradient>
-            </defs>
             <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
             <XAxis
               dataKey="ts"
@@ -82,7 +74,7 @@ export default function MetricChart({
               fontSize={11}
               tickLine={false}
               axisLine={false}
-              tickFormatter={(val: unknown) => `${Number(val)}${unit}`}
+              tickFormatter={(val: unknown) => `${formatNumber(Number(val))}${unit}`}
               domain={[0, 100]}
             />
             <Tooltip
@@ -94,8 +86,8 @@ export default function MetricChart({
                 boxShadow: 'var(--shadow-md)',
               }}
               itemStyle={{ color: 'var(--color-text-primary)', fontWeight: 600 }}
-              formatter={(value: unknown) => [`${(Number(value) || 0).toFixed(1)}${unit}`, title]}
-              labelFormatter={(ts: unknown) => new Date(Number(ts)).toLocaleTimeString()}
+              formatter={(value: unknown) => [`${formatNumber(Number(value) || 0, 1)}${unit}`, title]}
+              labelFormatter={(ts: unknown) => new Date(Number(ts)).toLocaleTimeString(locale)}
               labelStyle={{ color: 'var(--color-text-muted)', marginBottom: '4px' }}
             />
             <Area
@@ -103,8 +95,8 @@ export default function MetricChart({
               dataKey="value"
               stroke={color}
               strokeWidth={2}
-              fillOpacity={1}
-              fill={`url(#${gradientId})`}
+              fillOpacity={0.12}
+              fill={color}
               connectNulls={false}
               isAnimationActive={false} // Disable to prevent jerky re-renders on rapid WS updates
             />

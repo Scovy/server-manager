@@ -20,6 +20,7 @@ import { fetchInstalledApps } from '../api/marketplaceApi';
 import type { ContainerDetail, ContainerItem, ContainerStats } from '../types/containers';
 import type { InstalledApp } from '../types/marketplace';
 import ExecTerminal from '../components/ExecTerminal';
+import { useResolvedTheme } from '../theme/theme';
 import './Containers.css';
 
 type ContainerAction = 'start' | 'stop' | 'restart' | 'kill';
@@ -168,6 +169,9 @@ function resolveContainerUrl(
 
 export default function Containers() {
   const [containers, setContainers] = useState<ContainerItem[]>([]);
+  // CodeMirror needs a literal light/dark ("light" swaps to the bundled
+  // one-dark theme); everything else follows the CSS tokens.
+  const editorTheme = useResolvedTheme();
   const [selectedId, setSelectedId] = useState<string>('');
   const [selected, setSelected] = useState<ContainerDetail | null>(null);
   const [stats, setStats] = useState<ContainerStats | null>(null);
@@ -176,6 +180,7 @@ export default function Containers() {
   const [composeText, setComposeText] = useState<string>('');
   const [composePath, setComposePath] = useState<string>('');
   const [envRows, setEnvRows] = useState<EnvRow[]>([]);
+  const [envNotice, setEnvNotice] = useState<string>('');
   const [includeStopped, setIncludeStopped] = useState<boolean>(true);
   const [appUrlsByContainer, setAppUrlsByContainer] = useState<Record<string, string>>({});
   const [hasLoaded, setHasLoaded] = useState<boolean>(false);
@@ -269,6 +274,7 @@ export default function Containers() {
     setComposeText('');
     setComposePath('');
     setEnvRows([]);
+    setEnvNotice('');
     setMessage('');
     setError('');
 
@@ -292,27 +298,50 @@ export default function Containers() {
         setSelected(containerData);
         setStats(statData);
 
+        // The Compose file and the .env text share one backend precondition:
+        // the container's Compose project must resolve on the server. When
+        // Compose answers with the documented "... not found" (404), the .env
+        // endpoint would deterministically 404 too — skip that request.
+        let skipEnvFetch = false;
         try {
           const compose = await fetchCompose(selectedId);
           if (!cancelled) {
             setComposePath(compose.path);
             setComposeText(compose.content);
           }
-        } catch {
+        } catch (err) {
           if (!cancelled) {
             setComposePath('Compose path not available for this container');
             setComposeText('# Compose file not available for this container\n');
           }
+          if (/not found/i.test(err instanceof Error ? err.message : '')) {
+            skipEnvFetch = true;
+            if (!cancelled) {
+              setEnvNotice(
+                'No .env file to edit: this container is not part of a Compose project on the server.',
+              );
+            }
+          }
         }
 
-        try {
-          const envPayload = await fetchEnvText(selectedId);
-          if (!cancelled) {
-            setEnvRows(parseEnvRows(envPayload.content));
-          }
-        } catch {
-          if (!cancelled) {
-            setEnvRows([]);
+        if (!skipEnvFetch) {
+          try {
+            const envPayload = await fetchEnvText(selectedId);
+            if (!cancelled) {
+              setEnvRows(parseEnvRows(envPayload.content));
+              setEnvNotice('');
+            }
+          } catch (err) {
+            if (!cancelled) {
+              setEnvRows([]);
+              // The documented "project has no .env file" 404 is a state, not
+              // a failure — label it instead of an ambiguous empty editor.
+              setEnvNotice(
+                /not found/i.test(err instanceof Error ? err.message : '')
+                  ? 'No .env file for this Compose project on the server.'
+                  : '',
+              );
+            }
           }
         }
         if (!cancelled) setDetailsLoading(false);
@@ -539,57 +568,56 @@ export default function Containers() {
   }
 
   return (
-    <div className="containers-page animate-fade-in">
-      <div className="containers-page__header">
-        <div>
-          <h1 className="containers-page__title">Container Management</h1>
-          <p className="containers-page__subtitle">Lifecycle actions, logs, and compose/env editors</p>
-        </div>
-        <div className="containers-page__controls">
-          <label className="containers-page__toggle" htmlFor="include-stopped">
-            <input
-              id="include-stopped"
-              type="checkbox"
-              checked={includeStopped}
-              onChange={(e) => setIncludeStopped(e.target.checked)}
-            />
-            Include stopped
-          </label>
-          <button
-            className="btn btn-secondary"
-            onClick={() => void loadContainers()}
-            disabled={refreshing}
-            data-testid="containers-refresh"
-          >
-            Refresh
-          </button>
-        </div>
+    <div className="ops-page">
+      <div className="ops-head">
+        <h1 className="ops-head__title">Container Management</h1>
+        <p className="ops-head__lede">Lifecycle actions, logs, and compose/env editors</p>
+      </div>
+
+      <div className="ops-toolbar">
+        <label className="containers-toggle" htmlFor="include-stopped">
+          <input
+            id="include-stopped"
+            type="checkbox"
+            checked={includeStopped}
+            onChange={(e) => setIncludeStopped(e.target.checked)}
+          />
+          Include stopped
+        </label>
+        <button
+          className="btn btn-secondary"
+          onClick={() => void loadContainers()}
+          disabled={refreshing}
+          data-testid="containers-refresh"
+        >
+          Refresh
+        </button>
+        {refreshing && hasLoaded && (
+          <span className="containers-refreshing" role="status" data-testid="containers-refreshing">
+            Refreshing…
+          </span>
+        )}
       </div>
 
       {error && (
-        <div className="containers-page__notice containers-page__notice--error" role="alert">
+        <div className="ops-note ops-note--error" role="alert">
           {error}
         </div>
       )}
       {message && (
-        <div className="containers-page__notice containers-page__notice--success" role="status">
+        <div className="ops-note ops-note--ok" role="status">
           {message}
         </div>
       )}
       {recoveryNotice && (
-        <div className="containers-page__notice containers-page__notice--success" role="status">
+        <div className="ops-note ops-note--ok" role="status">
           {recoveryNotice}
         </div>
       )}
 
-      {refreshing && hasLoaded && (
-        <p className="containers-page__refreshing" role="status" data-testid="containers-refreshing">
-          Refreshing…
-        </p>
-      )}
       {loadError && containers.length > 0 && (
         <div
-          className="containers-page__notice containers-page__notice--stale"
+          className="ops-note ops-note--warn containers-stale"
           role="alert"
           data-testid="containers-stale"
         >
@@ -605,204 +633,217 @@ export default function Containers() {
       )}
 
       {!hasLoaded && !loadError ? (
-        <div className="card containers-empty" role="status" data-testid="containers-loading">
-          <p>Loading containers…</p>
-        </div>
+        <p className="ops-empty" role="status" data-testid="containers-loading">
+          Loading containers…
+        </p>
       ) : loadError && containers.length === 0 ? (
-        <div className="card containers-empty" role="alert" data-testid="containers-error">
-          <h2 className="containers-empty__title">{loadError.title}</h2>
-          <p>{loadError.body}</p>
-          <button
-            className="btn btn-primary"
-            onClick={() => void loadContainers()}
-            disabled={refreshing}
-            data-testid="containers-retry"
-          >
-            Retry
-          </button>
+        <div className="ops-section" role="alert" data-testid="containers-error">
+          <div className="ops-section__body">
+            <h2 className="ops-section__title containers-error__title">{loadError.title}</h2>
+            <p className="ops-section__hint">{loadError.body}</p>
+            <button
+              className="btn btn-primary"
+              onClick={() => void loadContainers()}
+              disabled={refreshing}
+              data-testid="containers-retry"
+            >
+              Retry
+            </button>
+          </div>
         </div>
       ) : (
         <div className="containers-grid">
-          <section className="card containers-list">
-            <h2>Containers</h2>
-            <input
-              type="search"
-              className="input containers-list__search"
-              placeholder="Search by name or image…"
-              aria-label="Search containers"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              data-testid="containers-search"
-            />
-            {visibleContainers.length === 0 ? (
-              <p className="containers-list__empty" data-testid="containers-empty-list">
-                {search.trim() ? 'No containers match your search.' : 'No containers found.'}
-              </p>
-            ) : (
-              <div className="containers-list__items" data-testid="containers-list">
-                {visibleContainers.map((container) => (
-                  <button
-                    key={container.id}
-                    className={`containers-list__item ${selectedId === container.id ? 'is-active' : ''}`}
-                    aria-pressed={selectedId === container.id}
-                    onClick={() => setSelectedId(container.id)}
-                  >
-                    <div className="containers-list__row">
-                      <strong>{container.name}</strong>
-                      <span className={`badge ${statusBadgeClass(container.status)}`}>
-                        {container.status}
-                      </span>
-                    </div>
-                    <div className="containers-list__meta">
-                      <span title={container.image}>{container.image}</span>
-                      <span title={container.id}>{container.id}</span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section className="card containers-detail" data-testid="containers-detail">
-            <h2>Details</h2>
-            {/* The id gate makes one frame of "detail A + terminal B" impossible:
-                the panel only renders when the payload matches the selection. */}
-            {!selected || selected.id !== selectedId ? (
-              <p className="containers-list__empty">
-                {selectedId
-                  ? detailsLoading
-                    ? 'Loading container details…'
-                    : 'Failed to load container details.'
-                  : 'Select a container to manage it.'}
-              </p>
-            ) : (
-            <>
-              <div className="containers-detail__stats">
-                <div>
-                  <span className="label">Name</span>
-                  <p>{selected.name}</p>
-                </div>
-                <div>
-                  <span className="label">Status</span>
-                  <p>{selected.status}</p>
-                </div>
-                <div>
-                  <span className="label">CPU</span>
-                  <p>{stats ? `${stats.cpu_percent.toFixed(2)}%` : '-'}</p>
-                </div>
-                <div>
-                  <span className="label">Memory</span>
-                  <p>
-                    {stats
-                      ? `${stats.memory_usage_mb.toFixed(1)} / ${stats.memory_limit_mb.toFixed(1)} MB`
-                      : '-'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="containers-detail__actions">
-                <button className="btn btn-primary" onClick={() => void onAction('start')}>Start</button>
-                <button className="btn btn-secondary" onClick={() => void onAction('stop')}>Stop</button>
-                <button className="btn btn-secondary" onClick={() => void onAction('restart')}>Restart</button>
-                <button className="btn btn-secondary" onClick={() => void onAction('kill')}>Kill</button>
-                <button className="btn btn-secondary" onClick={() => void onApplyChanges()}>
-                  Apply Changes
-                </button>
-                <button
-                  className="btn btn-secondary"
-                  onClick={() => openAppUrl && window.open(openAppUrl, '_blank', 'noopener,noreferrer')}
-                  disabled={!openAppUrl}
-                  title={openAppUrl ? `Open ${openAppUrl}` : 'No exposed host port found'}
-                >
-                  Open App
-                </button>
-                <button className="btn btn-danger" onClick={() => void onRemove()}>Remove</button>
-              </div>
-
-              <div className="containers-detail__split">
-                <div>
-                  <h3>Logs</h3>
-                  {logsError && (
-                    <p className="containers-logs-error" role="status" data-testid="containers-logs-error">
-                      {logsError}
-                    </p>
-                  )}
-                  <pre className="containers-terminal">{logs || 'Waiting for logs...'}</pre>
-                </div>
-                <div>
-                  <h3>Compose</h3>
-                  <p className="containers-detail__path">{composePath}</p>
-                  <CodeMirror
-                    className="containers-editor-cm"
-                    value={composeText}
-                    extensions={[yamlLang()]}
-                    theme="dark"
-                    minHeight="220px"
-                    onChange={(value) => setComposeText(value)}
-                  />
-                  <button className="btn btn-secondary" onClick={() => void onSaveCompose()}>
-                    Save Compose
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <h3>.env</h3>
-                <div className="containers-env-table">
-                  <div className="containers-env-table__head">
-                    <span>Key</span>
-                    <span>Value</span>
-                    <span>Actions</span>
-                  </div>
-                  {envRows.length === 0 ? <p className="containers-env-table__empty">No variables found.</p> : null}
-                  {envRows.map((row) => (
-                    <div className="containers-env-table__row" key={row.id}>
-                      <input
-                        className="input"
-                        value={row.key}
-                        onChange={(e) => updateEnvRow(row.id, 'key', e.target.value)}
-                        placeholder="ENV_KEY"
-                        aria-label="Variable key"
-                      />
-                      <input
-                        className="input"
-                        type={row.isSecret && row.masked ? 'password' : 'text'}
-                        value={row.value}
-                        onChange={(e) => updateEnvRow(row.id, 'value', e.target.value)}
-                        placeholder="value"
-                        aria-label="Variable value"
-                      />
-                      <div className="containers-env-table__actions">
-                        {row.isSecret ? (
-                          <button className="btn btn-secondary" onClick={() => toggleEnvMask(row.id)}>
-                            {row.masked ? 'Show' : 'Hide'}
-                          </button>
-                        ) : null}
-                        <button
-                          className="btn btn-danger"
-                          onClick={() => removeEnvRow(row.id)}
-                          aria-label={row.key ? `Remove variable ${row.key}` : 'Remove variable'}
-                        >
-                          Remove
-                        </button>
+          <section className="ops-section">
+            <div className="ops-section__head">
+              <h2 className="ops-section__title">Containers</h2>
+            </div>
+            <div className="ops-section__body">
+              <input
+                type="search"
+                className="input"
+                placeholder="Search by name or image…"
+                aria-label="Search containers"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                data-testid="containers-search"
+              />
+              {visibleContainers.length === 0 ? (
+                <p className="ops-empty" data-testid="containers-empty-list">
+                  {search.trim() ? 'No containers match your search.' : 'No containers found.'}
+                </p>
+              ) : (
+                <div className="containers-list__items" data-testid="containers-list">
+                  {visibleContainers.map((container) => (
+                    <button
+                      key={container.id}
+                      className={`containers-list__item ${selectedId === container.id ? 'is-active' : ''}`}
+                      aria-pressed={selectedId === container.id}
+                      onClick={() => setSelectedId(container.id)}
+                    >
+                      <div className="containers-list__row">
+                        <strong>{container.name}</strong>
+                        <span className={`badge ${statusBadgeClass(container.status)}`}>
+                          {container.status}
+                        </span>
                       </div>
-                    </div>
+                      <div className="containers-list__meta">
+                        <span title={container.image}>{container.image}</span>
+                        <span title={container.id}>{container.id}</span>
+                      </div>
+                    </button>
                   ))}
                 </div>
-                <button className="btn btn-secondary" onClick={addEnvRow}>
-                  Add Variable
-                </button>
-                <button className="btn btn-secondary" onClick={() => void onSaveEnv()}>
-                  Save .env
-                </button>
-              </div>
+              )}
+            </div>
+          </section>
 
-              <div>
-                <h3>Exec Terminal</h3>
-                <ExecTerminal containerId={selectedId} />
-              </div>
-            </>
-            )}
+          <section className="ops-section containers-detail" data-testid="containers-detail">
+            <div className="ops-section__head">
+              <h2 className="ops-section__title">Details</h2>
+            </div>
+            <div className="ops-section__body">
+              {/* The id gate makes one frame of "detail A + terminal B" impossible:
+                  the panel only renders when the payload matches the selection. */}
+              {!selected || selected.id !== selectedId ? (
+                <p className="ops-empty">
+                  {selectedId
+                    ? detailsLoading
+                      ? 'Loading container details…'
+                      : 'Failed to load container details.'
+                    : 'Select a container to manage it.'}
+                </p>
+              ) : (
+              <>
+                <dl className="ops-facts containers-detail__stats">
+                  <div>
+                    <dt className="ops-fact__label">Name</dt>
+                    <dd className="ops-fact__value">{selected.name}</dd>
+                  </div>
+                  <div>
+                    <dt className="ops-fact__label">Status</dt>
+                    <dd className="ops-fact__value">{selected.status}</dd>
+                  </div>
+                  <div>
+                    <dt className="ops-fact__label">CPU</dt>
+                    <dd className="ops-fact__value">{stats ? `${stats.cpu_percent.toFixed(2)}%` : '-'}</dd>
+                  </div>
+                  <div>
+                    <dt className="ops-fact__label">Memory</dt>
+                    <dd className="ops-fact__value">
+                      {stats
+                        ? `${stats.memory_usage_mb.toFixed(1)} / ${stats.memory_limit_mb.toFixed(1)} MB`
+                        : '-'}
+                    </dd>
+                  </div>
+                </dl>
+
+                <div className="containers-detail__actions">
+                  <button className="btn btn-primary" onClick={() => void onAction('start')}>Start</button>
+                  <button className="btn btn-secondary" onClick={() => void onAction('stop')}>Stop</button>
+                  <button className="btn btn-secondary" onClick={() => void onAction('restart')}>Restart</button>
+                  <button className="btn btn-secondary" onClick={() => void onAction('kill')}>Kill</button>
+                  <button className="btn btn-secondary" onClick={() => void onApplyChanges()}>
+                    Apply Changes
+                  </button>
+                  <button
+                    className="btn btn-secondary"
+                    onClick={() => openAppUrl && window.open(openAppUrl, '_blank', 'noopener,noreferrer')}
+                    disabled={!openAppUrl}
+                    title={openAppUrl ? `Open ${openAppUrl}` : 'No exposed host port found'}
+                  >
+                    Open App
+                  </button>
+                  <button className="btn btn-danger" onClick={() => void onRemove()}>Remove</button>
+                </div>
+
+                <div className="containers-detail__split">
+                  <div>
+                    <h3 className="ops-subhead">Logs</h3>
+                    {logsError && (
+                      <p className="containers-logs-error" role="status" data-testid="containers-logs-error">
+                        {logsError}
+                      </p>
+                    )}
+                    <pre className="containers-terminal">{logs || 'Waiting for logs...'}</pre>
+                  </div>
+                  <div>
+                    <h3 className="ops-subhead">Compose</h3>
+                    <p className="containers-detail__path">{composePath}</p>
+                    <CodeMirror
+                      className="containers-editor-cm"
+                      value={composeText}
+                      extensions={[yamlLang()]}
+                      theme={editorTheme}
+                      minHeight="220px"
+                      maxHeight="22rem"
+                      onChange={(value) => setComposeText(value)}
+                    />
+                    <button className="btn btn-secondary" onClick={() => void onSaveCompose()}>
+                      Save Compose
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <h3 className="ops-subhead">.env</h3>
+                  <div className="containers-env-table">
+                    <div className="containers-env-table__head">
+                      <span>Key</span>
+                      <span>Value</span>
+                      <span>Actions</span>
+                    </div>
+                    {envRows.length === 0 ? (
+                      <p className="containers-env-table__empty">{envNotice || 'No variables found.'}</p>
+                    ) : null}
+                    {envRows.map((row) => (
+                      <div className="containers-env-table__row" key={row.id}>
+                        <input
+                          className="input"
+                          value={row.key}
+                          onChange={(e) => updateEnvRow(row.id, 'key', e.target.value)}
+                          placeholder="ENV_KEY"
+                          aria-label="Variable key"
+                        />
+                        <input
+                          className="input"
+                          type={row.isSecret && row.masked ? 'password' : 'text'}
+                          value={row.value}
+                          onChange={(e) => updateEnvRow(row.id, 'value', e.target.value)}
+                          placeholder="value"
+                          aria-label="Variable value"
+                        />
+                        <div className="containers-env-table__actions">
+                          {row.isSecret ? (
+                            <button className="btn btn-secondary" onClick={() => toggleEnvMask(row.id)}>
+                              {row.masked ? 'Show' : 'Hide'}
+                            </button>
+                          ) : null}
+                          <button
+                            className="btn btn-danger"
+                            onClick={() => removeEnvRow(row.id)}
+                            aria-label={row.key ? `Remove variable ${row.key}` : 'Remove variable'}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <button className="btn btn-secondary" onClick={addEnvRow}>
+                    Add Variable
+                  </button>
+                  <button className="btn btn-secondary" onClick={() => void onSaveEnv()}>
+                    Save .env
+                  </button>
+                </div>
+
+                <div>
+                  <h3 className="ops-subhead">Exec Terminal</h3>
+                  <ExecTerminal containerId={selectedId} />
+                </div>
+              </>
+              )}
+            </div>
           </section>
         </div>
       )}

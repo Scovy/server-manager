@@ -1,33 +1,54 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
-
 /* ═══════════════════════════════════════════════════════
-   Homelab Dashboard — Design System
+   Homelab — Design System
+   Municipal service bulletin: cold paper workspace over a
+   petrol masthead/rail, with a night-ledger dark scheme
+   driven by [data-theme] token overrides. No gradients,
+   no glow.
    ═══════════════════════════════════════════════════════ */
 
 /* ── CSS Custom Properties ──────────────────────────── */
 :root {
-  /* Colors — Dark theme */
-  --color-bg-primary: #0f1117;
-  --color-bg-secondary: #1a1d2e;
-  --color-bg-card: #1e2235;
-  --color-bg-hover: #252a40;
-  --color-bg-input: #141625;
+  color-scheme: light dark;
+  accent-color: var(--color-accent);
 
-  --color-border: #2a2f45;
-  --color-border-focus: #6366f1;
+  /* Colors — light cold paper on petrol */
+  --color-bg-primary: #eaf0f2; /* page ground */
+  --color-bg-secondary: #f9fbfb; /* quiet surface */
+  --color-bg-card: #ffffff; /* paper sheet */
+  --color-bg-hover: #dfe9ec; /* hover tint on paper */
+  --color-bg-input: #ffffff;
 
-  --color-text-primary: #e2e8f0;
-  --color-text-secondary: #94a3b8;
-  --color-text-muted: #64748b;
+  --color-border: #cddadd; /* hairline rules */
+  --color-border-focus: #006961; /* teal focus edge */
 
-  --color-accent: #6366f1;
-  --color-accent-hover: #818cf8;
-  --color-accent-subtle: rgba(99, 102, 241, 0.12);
+  --color-text-primary: #172d35; /* ink */
+  --color-text-secondary: #49616a; /* muted ink */
+  --color-text-muted: #546b73; /* faint ink, still ≥4.5 */
 
-  --color-success: #22c55e;
-  --color-warning: #f59e0b;
-  --color-danger: #ef4444;
-  --color-info: #3b82f6;
+  --color-accent: #006961; /* teal — the acting color */
+  --color-accent-hover: #004f49;
+  --color-accent-subtle: rgba(0, 105, 97, 0.1);
+  --color-on-accent: #ffffff; /* text on accent fills */
+
+  --color-success: #065f46; /* deep teal-green */
+  --color-warning: #8f5200; /* rust amber */
+  --color-danger: #b3271b; /* signal red */
+  --color-danger-hover: #9c1f15;
+  --color-on-danger: #ffffff; /* text on danger fills */
+  --color-info: #3568a2; /* marine — data & info series */
+
+  /* 12% semantic tints under paper (badges) */
+  --color-success-subtle: rgba(6, 95, 70, 0.12);
+  --color-warning-subtle: rgba(143, 82, 0, 0.12);
+  --color-danger-subtle: rgba(179, 39, 27, 0.12);
+  --color-info-subtle: rgba(53, 104, 162, 0.12);
+
+  --color-accent-selection: rgba(0, 105, 97, 0.2);
+
+  /* Petrol rail / masthead (shell chrome — petrol in both schemes) */
+  --color-rail: #12343d;
+  --color-rail-ink: #eef4f6;
+  --color-rail-ink-muted: #a9c1c9;
 
   /* Spacing */
   --space-xs: 0.25rem;
@@ -37,9 +58,12 @@
   --space-xl: 2rem;
   --space-2xl: 3rem;
 
-  /* Typography */
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+  /* Typography — compact workhorse system stack; no webfont
+     fetch so LAN-only deployments render exactly the same. */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas,
+    'Liberation Mono', monospace;
 
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
@@ -49,18 +73,18 @@
   --text-2xl: 1.5rem;
   --text-3xl: 1.875rem;
 
-  /* Border radius */
-  --radius-sm: 0.375rem;
-  --radius-md: 0.5rem;
-  --radius-lg: 0.75rem;
-  --radius-xl: 1rem;
+  /* Border radius — sharp printed-notice corners */
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 6px;
   --radius-full: 9999px;
 
-  /* Shadows */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-md: 0 4px 6px rgba(0, 0, 0, 0.3);
-  --shadow-lg: 0 10px 15px rgba(0, 0, 0, 0.4);
-  --shadow-glow: 0 0 20px rgba(99, 102, 241, 0.15);
+  /* Shadows — paper offset depths, never a halo */
+  --shadow-sm: 0 1px 2px rgba(18, 45, 53, 0.08);
+  --shadow-md: 0 2px 6px rgba(18, 45, 53, 0.1), 0 1px 2px rgba(18, 45, 53, 0.06);
+  --shadow-lg: 0 6px 16px rgba(18, 45, 53, 0.12), 0 2px 4px rgba(18, 45, 53, 0.08);
+  --shadow-glow: 0 2px 8px rgba(18, 45, 53, 0.12); /* legacy name: plain depth now */
 
   /* Transitions */
   --transition-fast: 150ms ease;
@@ -68,9 +92,70 @@
   --transition-slow: 350ms ease;
 
   /* Layout */
-  --sidebar-width: 260px;
-  --sidebar-collapsed: 72px;
-  --header-height: 64px;
+  --sidebar-width: 248px;
+  --sidebar-collapsed: 68px;
+  --header-height: 56px;
+}
+
+/* The resolved scheme is pinned on <html data-theme> by the bootstrap
+ * script (public/theme-init.js) and src/theme/theme.ts. Explicit pins
+ * <meta name="color-scheme"> per-scheme; base stays light dark so the
+ * native UI follows the OS when JS never runs.
+ * No-script fallback: without the bootstrap there is no [data-theme], so
+ * the paper tokens render light under any OS — only native UI colors
+ * (scrollbars, form controls) follow the OS through the light-dark base.
+ * The dark block deliberately does not also mirror behind a
+ * (prefers-color-scheme: dark) query: that would duplicate every token. */
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+/* ── Dark scheme: the night ledger ──────────────────────
+ * Same bulletin under night light: deep petrol grounds carry
+ * the ivory ink, hairlines lighten, and the acting/reporting
+ * hues lift just enough to keep every pairing ≥4.5:1. The
+ * petrol rail stays petrol in both schemes. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --color-bg-primary: #10181c; /* night ground */
+  --color-bg-secondary: #151f24; /* quiet surface */
+  --color-bg-card: #1a262d; /* night sheet */
+  --color-bg-hover: #22323a; /* hover tint */
+  --color-bg-input: #1a262d;
+
+  --color-border: #33454e; /* hairline rules */
+  --color-border-focus: #45b5aa;
+
+  --color-text-primary: #dce8eb; /* ivory ink */
+  --color-text-secondary: #a9bdc4;
+  --color-text-muted: #93abb3; /* still ≥4.5 on the night sheet */
+
+  --color-accent: #45b5aa; /* lifted teal for ivory grounds */
+  --color-accent-hover: #6cc9c0;
+  --color-accent-subtle: rgba(69, 181, 170, 0.16);
+  --color-on-accent: #071316; /* ink on the lifted teal fills */
+
+  --color-success: #4cc38a;
+  --color-warning: #d9995d;
+  --color-danger: #eb7568;
+  --color-danger-hover: #f08a7f;
+  --color-on-danger: #1c0a08;
+  --color-info: #85b3e3;
+
+  /* Lifted 14% tints of the reporting hues over the night sheet */
+  --color-success-subtle: rgba(76, 195, 138, 0.14);
+  --color-warning-subtle: rgba(217, 153, 93, 0.14);
+  --color-danger-subtle: rgba(235, 117, 104, 0.14);
+  --color-info-subtle: rgba(133, 179, 227, 0.14);
+
+  --color-accent-selection: rgba(69, 181, 170, 0.3);
+
+  /* Shadows stay plain ink offsets, never a halo */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 2px 6px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 6px 16px rgba(0, 0, 0, 0.5), 0 2px 4px rgba(0, 0, 0, 0.35);
+  --shadow-glow: 0 2px 8px rgba(0, 0, 0, 0.5);
 }
 
 /* ── Reset & Base ───────────────────────────────────── */
@@ -92,7 +177,7 @@ body {
   font-family: var(--font-sans);
   background-color: var(--color-bg-primary);
   color: var(--color-text-primary);
-  line-height: 1.6;
+  line-height: 1.55;
   min-height: 100vh;
 }
 
@@ -106,7 +191,31 @@ a:hover {
   color: var(--color-accent-hover);
 }
 
+/* One focus convention for every control on paper surfaces */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
 /* ── Utility Classes ────────────────────────────────── */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .card {
   background: var(--color-bg-card);
   border: 1px solid var(--color-border);
@@ -133,19 +242,14 @@ a:hover {
   border-radius: var(--radius-md);
   border: 1px solid transparent;
   cursor: pointer;
-  transition: all var(--transition-fast);
-  outline: none;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast),
+    color var(--transition-fast), box-shadow var(--transition-fast);
   line-height: 1.5;
-}
-
-.btn:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
 }
 
 .btn-primary {
   background: var(--color-accent);
-  color: white;
+  color: var(--color-on-accent);
   border-color: var(--color-accent);
 }
 
@@ -168,13 +272,20 @@ a:hover {
 
 .btn-danger {
   background: var(--color-danger);
-  color: white;
+  color: var(--color-on-danger);
   border-color: var(--color-danger);
 }
 
 .btn-danger:hover {
-  background: #dc2626;
+  background: var(--color-danger-hover);
   box-shadow: var(--shadow-md);
+}
+
+/* Touch targets meet 44px on coarse pointers */
+@media (pointer: coarse) {
+  .btn {
+    min-height: 44px;
+  }
 }
 
 /* ── Form Elements ──────────────────────────────────── */
@@ -187,13 +298,13 @@ a:hover {
   background: var(--color-bg-input);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  outline: none;
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .input:focus {
   border-color: var(--color-border-focus);
   box-shadow: 0 0 0 3px var(--color-accent-subtle);
+  outline: none;
 }
 
 .input::placeholder {
@@ -206,6 +317,13 @@ a:hover {
   font-weight: 500;
   color: var(--color-text-secondary);
   margin-bottom: var(--space-xs);
+}
+
+@media (pointer: coarse) {
+  .input,
+  select.input {
+    min-height: 44px;
+  }
 }
 
 /* ── Status Badges ──────────────────────────────────── */
@@ -222,29 +340,33 @@ a:hover {
 }
 
 .badge-success {
-  background: rgba(34, 197, 94, 0.15);
+  background: var(--color-success-subtle);
   color: var(--color-success);
 }
 
 .badge-warning {
-  background: rgba(245, 158, 11, 0.15);
+  background: var(--color-warning-subtle);
   color: var(--color-warning);
 }
 
 .badge-danger {
-  background: rgba(239, 68, 68, 0.15);
+  background: var(--color-danger-subtle);
   color: var(--color-danger);
 }
 
 .badge-info {
-  background: rgba(59, 130, 246, 0.15);
+  background: var(--color-info-subtle);
   color: var(--color-info);
 }
 
-/* ── Scrollbar ──────────────────────────────────────── */
+/* ── Browser surfaces ───────────────────────────────── */
+::selection {
+  background: var(--color-accent-selection);
+}
+
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
@@ -262,17 +384,30 @@ a:hover {
 
 /* ── Animations ─────────────────────────────────────── */
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 @keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
 }
 
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .animate-fade-in {
@@ -287,3 +422,16 @@ a:hover {
   animation: spin 1s linear infinite;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-in {
+    animation: none;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

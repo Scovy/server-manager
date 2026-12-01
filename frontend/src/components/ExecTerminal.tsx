@@ -20,17 +20,40 @@ export default function ExecTerminal({ containerId }: ExecTerminalProps) {
       fontFamily: 'JetBrains Mono, monospace',
       fontSize: 13,
       theme: {
-        background: '#0b0f17',
-        foreground: '#e2e8f0',
+        background: '#12343d',
+        foreground: '#eaf0f2',
       },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
-    term.open(terminalRef.current);
-    fit.fit();
 
     const controller = new AbortController();
     let ws: WebSocket | undefined;
+
+    // Guard every refit: xterm's fit reads viewport dimensions and throws on
+    // a host with no measurable layout or a terminal mid-teardown.
+    const refit = () => {
+      if (controller.signal.aborted || !term.element?.isConnected) return;
+      try {
+        fit.fit();
+      } catch {
+        // Host not measurable yet; the next resize event refits.
+      }
+    };
+
+    // xterm's Viewport schedules un-cancellable callbacks (rAF + setTimeout)
+    // the moment it opens; if this effect's teardown lands before they fire —
+    // React StrictMode's synchronous double-mount, a fast selection switch —
+    // they hit a disposed renderer and throw "reading 'dimensions'". Opening
+    // in the next frame means a same-frame teardown cancels before the
+    // Viewport ever exists; pre-open dispose is safe.
+    const host = terminalRef.current;
+    const openFrame = window.requestAnimationFrame(() => {
+      if (controller.signal.aborted || !host.isConnected) return;
+      term.open(host);
+      refit();
+    });
+
     const path = `/api/containers/${encodeURIComponent(containerId)}/exec`;
     void openAdminSocket(path, controller.signal).then((socket) => {
       if (controller.signal.aborted) {
@@ -52,18 +75,24 @@ export default function ExecTerminal({ containerId }: ExecTerminalProps) {
       }
     });
 
-    const onResize = () => fit.fit();
+    const onResize = () => refit();
     window.addEventListener('resize', onResize);
 
     return () => {
+      window.cancelAnimationFrame(openFrame);
       window.removeEventListener('resize', onResize);
-      disposable.dispose();
       controller.abort();
+      disposable.dispose();
       if (ws) {
         ws.onclose = ws.onerror = ws.onmessage = ws.onopen = null;
         ws.close();
       }
-      term.dispose();
+      try {
+        term.dispose();
+      } catch {
+        // Teardown can race xterm's last viewport refresh (StrictMode
+        // double-mount); never let it surface as a page error.
+      }
     };
   }, [containerId]);
 

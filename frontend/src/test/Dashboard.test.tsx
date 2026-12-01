@@ -1,13 +1,21 @@
 /**
  * Dashboard regressions:
  * - REST catch-up: history is re-fetched after every WS reconnect
+ * - History load failure is stated in the dispatch with a working Retry
  * - Container card: running/total + unhealthy/restarting chips, and the
  *   '—'/running-only fallbacks when the backend sends no container_summary
+ * - Container table: distinguish data absent from zero containers, and
+ *   show container statuses as words, not just a colored dot
  * - Freshness badge: Fresh vs Stale from the sample's own time, ticking
- *   even while the stream is down
+ *   even while the stream is down, plus the sample clock as <time>
+ * - Dispatch fallbacks stay honest: waiting / summary unavailable /
+ *   none current / none last-known, with stale counts marked last-known
+ * - '#alerts' fragment arrival scrolls to the alert panel (React Router
+ *   ignores fragments on client navigation); plain routes never jump
  */
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const wsState = {
@@ -28,6 +36,7 @@ vi.mock('../api/metricsApi', async (importOriginal) => ({
 }));
 
 import Dashboard from '../pages/Dashboard';
+import Settings from '../pages/Settings';
 import type { ContainerStat, MetricsSnapshot } from '../types/metrics';
 
 function makeSnapshot(overrides: Partial<MetricsSnapshot> = {}): MetricsSnapshot {
@@ -48,14 +57,22 @@ function makeSnapshot(overrides: Partial<MetricsSnapshot> = {}): MetricsSnapshot
 
 /** Mutate the mocked WS state and re-render the same Dashboard instance. */
 function mountDashboard() {
-  const view = render(<Dashboard />);
+  const view = render(
+    <MemoryRouter>
+      <Dashboard />
+    </MemoryRouter>,
+  );
   return (next: {
     current?: MetricsSnapshot | null;
     currentTs?: number | null;
     status?: typeof wsState.status;
   }) => {
     Object.assign(wsState, next);
-    view.rerender(<Dashboard />);
+    view.rerender(
+      <MemoryRouter>
+        <Dashboard />
+      </MemoryRouter>,
+    );
   };
 }
 
@@ -205,6 +222,189 @@ describe('Disk card', () => {
   });
 });
 
+describe('History load failure', () => {
+  it('states the failure in the dispatch and clears it after a successful retry', async () => {
+    fetchHistory.mockRejectedValueOnce(new Error('history endpoint down'));
+    mountDashboard();
+
+    expect(await screen.findByText('Hour history unavailable')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.queryByText('Hour history unavailable')).not.toBeInTheDocument(),
+    );
+  });
+});
+
+describe('#alerts anchor navigation', () => {
+  // jsdom has no layout; the scroll call itself is the contract here.
+  // The real-browser scroll measurement lives in the setup-synth e2e.
+  function mockScrollIntoView() {
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    return () => {
+      Element.prototype.scrollIntoView = original;
+    };
+  }
+
+  it('scrolls to the alert panel and focuses its heading on hash arrival', () => {
+    const restore = mockScrollIntoView();
+    try {
+      render(
+        <MemoryRouter initialEntries={['/dashboard#alerts']}>
+          <Dashboard />
+        </MemoryRouter>,
+      );
+
+      const panel = document.getElementById('alerts');
+      expect(panel).not.toBeNull();
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(panel?.querySelector('h3')).toBe(document.activeElement);
+    } finally {
+      restore();
+    }
+  });
+
+  it('never scrolls a plain dashboard arrival (no jump on normal routes)', () => {
+    const restore = mockScrollIntoView();
+    try {
+      render(
+        <MemoryRouter initialEntries={['/dashboard']}>
+          <Dashboard />
+        </MemoryRouter>,
+      );
+
+      expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+
+  it('clicking the Settings alert row navigates and scrolls to the panel', () => {
+    const restore = mockScrollIntoView();
+    try {
+      render(
+        <MemoryRouter initialEntries={['/settings']}>
+          <Routes>
+            <Route path="/settings" element={<Settings />} />
+            <Route path="/dashboard" element={<Dashboard />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(screen.getByRole('link', { name: /alert thresholds and webhooks/i }));
+
+      expect(screen.getByText('System Overview')).toBeInTheDocument();
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(document.getElementById('alerts')).toBeInstanceOf(HTMLElement);
+      expect(document.activeElement?.textContent).toBe('Alert Configuration');
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe('Status dispatch', () => {
+  it('states real exceptions from the container summary', () => {
+    const update = mountDashboard();
+    update({
+      current: makeSnapshot({
+        container_summary: { running: 2, total: 5, unhealthy: 1, restarting: 2 },
+      }),
+      currentTs: Date.now(),
+    });
+
+    expect(screen.getByText('1 unhealthy container')).toBeInTheDocument();
+    expect(screen.getByText('2 restarting containers')).toBeInTheDocument();
+  });
+
+  it('identifies reported counts as last-known when the sample is stale', () => {
+    const update = mountDashboard();
+    update({
+      current: makeSnapshot({
+        container_summary: { running: 2, total: 5, unhealthy: 1, restarting: 2 },
+      }),
+      currentTs: Date.now() - 65_000,
+    });
+
+    expect(screen.getByText('1 unhealthy container (last-known)')).toBeInTheDocument();
+    expect(screen.getByText('2 restarting containers (last-known)')).toBeInTheDocument();
+  });
+
+  it('falls back honestly per state: waiting, unavailable, none, last-known', () => {
+    const update = mountDashboard();
+
+    // Before any sample — waiting, not "no exceptions"
+    expect(screen.getByText('Waiting for the first sample')).toBeInTheDocument();
+
+    // Sample present, older backend without a container summary
+    update({ current: makeSnapshot(), currentTs: Date.now() });
+    expect(screen.getByText('Container status unavailable from this backend')).toBeInTheDocument();
+
+    // Fresh sample, clean summary
+    update({
+      current: makeSnapshot({
+        container_summary: { running: 2, total: 2, unhealthy: 0, restarting: 0 },
+      }),
+      currentTs: Date.now(),
+    });
+    expect(screen.getByText('None in current data')).toBeInTheDocument();
+
+    // Stale sample, clean summary — last-known, not current
+    update({
+      current: makeSnapshot({
+        container_summary: { running: 2, total: 2, unhealthy: 0, restarting: 0 },
+      }),
+      currentTs: Date.now() - 65_000,
+    });
+    expect(screen.getByText('None in last-known data')).toBeInTheDocument();
+  });
+});
+
+describe('Container table empty states', () => {
+  it('distinguishes data absent from zero containers', () => {
+    const update = mountDashboard();
+
+    // No sample at all — data is absent, not "no containers"
+    expect(screen.getByText('Waiting for the first metrics sample.')).toBeInTheDocument();
+
+    // Docker reachable, zero registered containers
+    update({
+      current: makeSnapshot({
+        container_summary: { running: 0, total: 0, unhealthy: 0, restarting: 0 },
+      }),
+      currentTs: Date.now(),
+    });
+    expect(screen.getByText('No containers on this host.')).toBeInTheDocument();
+
+    // Containers registered, none reporting stats
+    update({
+      current: makeSnapshot({
+        container_summary: { running: 0, total: 3, unhealthy: 0, restarting: 0 },
+      }),
+      currentTs: Date.now(),
+    });
+    expect(screen.getByText('No containers are reporting stats.')).toBeInTheDocument();
+    expect(screen.getByText('0 of 3 running at the last sample.')).toBeInTheDocument();
+  });
+
+  it('shows container statuses as words, not just a colored dot', () => {
+    const update = mountDashboard();
+    update({
+      current: makeSnapshot({
+        containers: [
+          { id: 'abc123def456', name: 'nginx', status: 'running', cpu_percent: 1, mem_usage_mb: 64, mem_limit_mb: 512 },
+          { id: 'def456abc123', name: 'busybox', status: 'exited', cpu_percent: 0, mem_usage_mb: 0, mem_limit_mb: 0 },
+        ],
+      }),
+    });
+
+    expect(screen.getByText('running')).toBeInTheDocument();
+    expect(screen.getByText('exited')).toBeInTheDocument();
+  });
+});
+
 describe('Freshness badge', () => {
   it('reads Fresh from a recent sample and Stale from an old one', () => {
     const update = mountDashboard();
@@ -215,6 +415,19 @@ describe('Freshness badge', () => {
     update({ currentTs: Date.now() - 65_000 });
     expect(screen.getByText('Stale')).toBeInTheDocument();
     expect(screen.getByText(/65 s old/)).toBeInTheDocument();
+  });
+
+  it('renders the sample time as a machine-readable local clock', () => {
+    const update = mountDashboard();
+    const t = Date.now();
+    update({ current: makeSnapshot(), currentTs: t });
+
+    const clock = screen.getByText((_, element) => element?.tagName === 'TIME');
+    const d = new Date(t);
+    const two = (n: number) => String(n).padStart(2, '0');
+    const expected = `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+    expect(clock).toHaveTextContent(expected);
+    expect(clock).toHaveAttribute('datetime', new Date(t).toISOString());
   });
 
   it('keeps increasing the displayed age while the stream is down', async () => {
