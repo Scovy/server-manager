@@ -23,14 +23,6 @@ export async function fetchMarketplaceTemplates(
   return requestJson<MarketplaceTemplate[]>(url, undefined, 'Failed to fetch marketplace templates');
 }
 
-export async function fetchMarketplaceTemplate(templateId: string): Promise<MarketplaceTemplate> {
-  return requestJson<MarketplaceTemplate>(
-    `${BASE}/${templateId}`,
-    undefined,
-    'Failed to fetch marketplace template',
-  );
-}
-
 export async function deployMarketplaceTemplate(
   payload: MarketplaceDeployRequest,
 ): Promise<MarketplaceDeployResult> {

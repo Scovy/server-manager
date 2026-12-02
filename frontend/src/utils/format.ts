@@ -74,3 +74,33 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   // Defer revoke so Firefox/Safari finish initiating the download cleanly.
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
+
+/** Return true for LAN IP addresses, loopback, or local-only hostnames. */
+export function isLocalDomain(domain: string | null | undefined): boolean {
+  if (!domain) return true;
+  const host = domain.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    !host ||
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.lan') ||
+    host.endsWith('.home.arpa') ||
+    host.endsWith('.localhost')
+  ) {
+    return true;
+  }
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':');
+}
+
+/**
+ * Strip raw Docker/internal socket URLs from backend error strings before
+ * rendering them in the UI.
+ */
+export function sanitizeDetail(detail: string): string {
+  const withoutUrls = detail
+    .replace(/\b(?:https?|http\+docker|unix|docker|ws|tcp):\/\/\S+/gi, '(see server logs)')
+    .trim();
+  return withoutUrls.length > 140 ? `${withoutUrls.slice(0, 137)}…` : withoutUrls;
+}

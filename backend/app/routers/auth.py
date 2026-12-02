@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections import defaultdict, deque
-import time
 from typing import Literal
 
 from fastapi import APIRouter, Body, Cookie, Depends, HTTPException, Request, Response, status
@@ -40,45 +38,13 @@ from app.services.auth_service import (
     verify_or_enable_two_factor,
     verify_password,
 )
+from app.services.rate_limit import AuthRateLimiter
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-
-class _AuthRateLimiter:
-    """In-memory sliding-window rate limiter for failed auth/2FA attempts."""
-
-    def __init__(self, max_failures: int, window_seconds: int) -> None:
-        self._max_failures = max_failures
-        self._window_seconds = window_seconds
-        self._hits: dict[str, deque[float]] = defaultdict(deque)
-
-    def _prune(self, key: str, now: float) -> deque[float]:
-        bucket = self._hits[key]
-        cutoff = now - self._window_seconds
-        while bucket and bucket[0] < cutoff:
-            bucket.popleft()
-        return bucket
-
-    def check(self, key: str) -> None:
-        now = time.monotonic()
-        bucket = self._prune(key, now)
-        if len(bucket) >= self._max_failures:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Too many failed authentication attempts. Please wait a few minutes.",
-            )
-
-    def record_failure(self, key: str) -> None:
-        now = time.monotonic()
-        bucket = self._prune(key, now)
-        bucket.append(now)
-
-    def reset(self, key: str) -> None:
-        self._hits.pop(key, None)
-
-
-_login_limiter = _AuthRateLimiter(max_failures=15, window_seconds=300)
-_totp_limiter = _AuthRateLimiter(max_failures=10, window_seconds=300)
+_AuthRateLimiter = AuthRateLimiter
+_login_limiter = AuthRateLimiter(max_failures=15, window_seconds=300)
+_totp_limiter = AuthRateLimiter(max_failures=10, window_seconds=300)
 
 
 class AuthUserResponse(BaseModel):
@@ -317,21 +283,29 @@ async def logout(
     return StatusResponse(message="Logged out.")
 
 
+async def _build_auth_user_response(
+    db: AsyncSession,
+    user: User,
+    *,
+    recovery_codes_remaining: int | None = None,
+) -> AuthUserResponse:
+    if recovery_codes_remaining is None:
+        recovery_codes_remaining = (
+            await count_unused_recovery_codes(db, user.id) if user.totp_secret else 0
+        )
+    return AuthUserResponse(
+        **serialize_auth_user(user),
+        recovery_codes_remaining=recovery_codes_remaining,
+    )
+
+
 @router.get("/me", response_model=AuthUserResponse)
 async def me(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_current_user),
 ) -> AuthUserResponse:
     """Return current authenticated user profile."""
-    remaining = (
-        await count_unused_recovery_codes(db, current_user.id)
-        if current_user.totp_secret
-        else 0
-    )
-    return AuthUserResponse(
-        **serialize_auth_user(current_user),
-        recovery_codes_remaining=remaining,
-    )
+    return await _build_auth_user_response(db, current_user)
 
 
 @router.post("/change-password", response_model=AuthSuccessResponse)
@@ -363,18 +337,10 @@ async def change_password(
         request=request,
         success=True,
     )
-    remaining = (
-        await count_unused_recovery_codes(db, current_user.id)
-        if current_user.totp_secret
-        else 0
-    )
     return AuthSuccessResponse(
         access_token=tokens.access_token,
         expires_in=tokens.expires_in,
-        user=AuthUserResponse(
-            **serialize_auth_user(current_user),
-            recovery_codes_remaining=remaining,
-        ),
+        user=await _build_auth_user_response(db, current_user),
     )
 
 
@@ -447,18 +413,10 @@ async def verify_two_factor(
             recovery_codes=recovery_codes,
         )
 
-    remaining = (
-        await count_unused_recovery_codes(db, current_user.id)
-        if current_user.totp_secret
-        else 0
-    )
     return TwoFactorVerifyResponse(
         status=outcome,
         two_factor_enabled=bool(current_user.totp_secret),
-        user=AuthUserResponse(
-            **serialize_auth_user(current_user),
-            recovery_codes_remaining=remaining,
-        ),
+        user=await _build_auth_user_response(db, current_user),
     )
 
 

@@ -330,6 +330,23 @@ export default function Dashboard() {
   }
   exceptions.push(...containerExceptions);
 
+  const chartRangeLabel =
+    range === '1h'
+      ? dict.chartRange
+      : range === '24h'
+        ? dict.chartRange24h
+        : dict.chartRange7d;
+
+  const cpuPeakSubtitle =
+    cpuPeak === null
+      ? undefined
+      : range === '1h'
+        ? fill(dict.dashPeak, { v: formatNumber(cpuPeak, 1) })
+        : fill(dict.dashPeakRange, {
+            range: range === '24h' ? dict.dashRange24h : dict.dashRange7d,
+            v: formatNumber(cpuPeak, 1),
+          });
+
   return (
     <div className="dashboard animate-fade-in">
       {/* ── Header ────────────────────────────────────────────────────────── */}
@@ -372,9 +389,7 @@ export default function Dashboard() {
         <MetricCard
           label={dict.dashCpuLabel}
           value={current?.cpu_percent ?? null}
-          subtitle={
-            cpuPeak !== null ? fill(dict.dashPeak, { v: formatNumber(cpuPeak, 1) }) : undefined
-          }
+          subtitle={cpuPeakSubtitle}
           warnThreshold={80}
           dangerThreshold={95}
         />
@@ -383,7 +398,13 @@ export default function Dashboard() {
           value={current?.ram_percent ?? null}
           subtitle={
             current
-              ? `${formatNumber(current.ram_used_mb / 1024, 1)} / ${formatNumber(current.ram_total_mb / 1024, 1)} GB`
+              ? current.ram_cached_mb && current.ram_cached_mb > 0
+                ? fill(dict.dashRamCache, {
+                    used: formatNumber(current.ram_used_mb / 1024, 1),
+                    total: formatNumber(current.ram_total_mb / 1024, 1),
+                    cache: formatNumber(current.ram_cached_mb / 1024, 1),
+                  })
+                : `${formatNumber(current.ram_used_mb / 1024, 1)} / ${formatNumber(current.ram_total_mb / 1024, 1)} GB`
               : undefined
           }
           warnThreshold={85}
@@ -429,6 +450,8 @@ export default function Dashboard() {
           unit="%"
           xDomain={xDomain}
           ticks={ticks}
+          range={range}
+          rangeLabel={chartRangeLabel}
         />
         <MetricChart
           title={dict.chartMem}
@@ -437,6 +460,8 @@ export default function Dashboard() {
           unit="%"
           xDomain={xDomain}
           ticks={ticks}
+          range={range}
+          rangeLabel={chartRangeLabel}
         />
         <NetworkChart
           title={dict.chartNet}
@@ -445,6 +470,8 @@ export default function Dashboard() {
           currentTx={currentTx}
           xDomain={xDomain}
           ticks={ticks}
+          range={range}
+          rangeLabel={chartRangeLabel}
         />
       </div>
 

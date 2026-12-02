@@ -4,27 +4,13 @@ import type {
   SetupRequest,
   SetupStatus,
 } from '../types/setup';
+import { parseErrorResponse } from './client';
 
 const BASE = '/api/setup';
 
 async function handleJson<T>(res: Response, fallback: string): Promise<T> {
   if (!res.ok) {
-    const payload = await res.json().catch(() => ({ detail: fallback }));
-    const detail = payload?.detail;
-    let message = fallback;
-    if (typeof detail === 'string') {
-      message = detail;
-    } else if (detail && typeof detail === 'object') {
-      const preflight = (detail as { preflight?: { errors?: Array<{ message?: string }> } }).preflight;
-      const errors = preflight?.errors?.map((item) => item.message).filter(Boolean) ?? [];
-      if (errors.length > 0) {
-        message = errors.join(' ');
-      } else {
-        const maybeMessage = (detail as { message?: string }).message;
-        if (maybeMessage) message = maybeMessage;
-      }
-    }
-    throw new Error(message);
+    throw await parseErrorResponse(res, fallback);
   }
   return res.json() as Promise<T>;
 }

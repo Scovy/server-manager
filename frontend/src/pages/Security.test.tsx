@@ -17,6 +17,8 @@ const authMocks = vi.hoisted(() => ({
 const apiMocks = vi.hoisted(() => ({
   setupTwoFactor: vi.fn(),
   verifyTwoFactor: vi.fn(),
+  fetchUsers: vi.fn(),
+  fetchAuditEvents: vi.fn(),
 }));
 
 const qrCodeMocks = vi.hoisted(() => ({
@@ -36,6 +38,20 @@ vi.mock('../auth/AuthContext', () => ({
 vi.mock('../api/authApi', () => ({
   setupTwoFactor: apiMocks.setupTwoFactor,
   verifyTwoFactor: apiMocks.verifyTwoFactor,
+  changePassword: vi.fn(),
+  disableTwoFactor: vi.fn(),
+  regenerateRecoveryCodes: vi.fn(),
+}));
+
+vi.mock('../api/usersApi', () => ({
+  fetchUsers: apiMocks.fetchUsers,
+  createUser: vi.fn(),
+  updateUser: vi.fn(),
+  deleteUser: vi.fn(),
+}));
+
+vi.mock('../api/auditApi', () => ({
+  fetchAuditEvents: apiMocks.fetchAuditEvents,
 }));
 
 vi.mock('qrcode', () => ({
@@ -51,16 +67,23 @@ describe('Security page', () => {
     authMocks.reloadSession.mockReset();
     apiMocks.setupTwoFactor.mockReset();
     apiMocks.verifyTwoFactor.mockReset();
+    apiMocks.fetchUsers.mockReset();
+    apiMocks.fetchUsers.mockResolvedValue([]);
+    apiMocks.fetchAuditEvents.mockReset();
+    apiMocks.fetchAuditEvents.mockResolvedValue({ total: 0, limit: 30, offset: 0, items: [] });
     qrCodeMocks.toDataURL.mockReset();
     qrCodeMocks.toDataURL.mockResolvedValue('data:image/png;base64,qr');
   });
 
-  it('renders the setup call to action when 2FA is disabled', () => {
+  it('renders the setup call to action when 2FA is disabled', async () => {
     render(<Security />);
 
     expect(screen.getByText('Security')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /generate secret/i })).toBeInTheDocument();
     expect(screen.getByText(/2fa disabled/i)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(apiMocks.fetchAuditEvents).toHaveBeenCalled();
+    });
   });
 
   it('enables 2FA after generating a secret and verifying a code', async () => {

@@ -54,9 +54,6 @@ htmlcov/
 .coverage.*
 coverage.xml
 
-# Vagrant
-.vagrant
-
 # Terraform
 **/.terraform/*
 *.tfstate

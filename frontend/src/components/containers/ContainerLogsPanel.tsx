@@ -2,19 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import { EventSource } from 'eventsource';
 import { authenticatedFetch } from '../../api/authApi';
 import { useI18n } from '../../i18n/LanguageProvider';
-import { triggerBlobDownload } from '../../utils/format';
+import { sanitizeDetail, triggerBlobDownload } from '../../utils/format';
 
 interface ContainerLogsPanelProps {
   containerId: string;
   containerName: string;
-  sanitizeDetail: (detail: string) => string;
   onContainerNotFound: () => void;
 }
 
 export default function ContainerLogsPanel({
   containerId,
   containerName,
-  sanitizeDetail,
   onContainerNotFound,
 }: ContainerLogsPanelProps) {
   const { dict } = useI18n();
@@ -23,16 +21,12 @@ export default function ContainerLogsPanel({
   const [follow, setFollow] = useState(true);
   const preRef = useRef<HTMLPreElement | null>(null);
   const onNotFoundRef = useRef(onContainerNotFound);
-  const sanitizeRef = useRef(sanitizeDetail);
 
   useEffect(() => {
     onNotFoundRef.current = onContainerNotFound;
-    sanitizeRef.current = sanitizeDetail;
-  }, [onContainerNotFound, sanitizeDetail]);
+  }, [onContainerNotFound]);
 
   useEffect(() => {
-    setLogs('');
-    setLogsError('');
     if (!containerId) return;
 
     let cancelled = false;
@@ -58,7 +52,7 @@ export default function ContainerLogsPanel({
             recovered = true;
             onNotFoundRef.current();
           } else {
-            setLogsError(sanitizeRef.current(payload.error));
+            setLogsError(sanitizeDetail(payload.error));
           }
           return;
         }

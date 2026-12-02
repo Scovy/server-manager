@@ -156,7 +156,9 @@ async def delete_user(
     if user.id == current_user.id:
         raise HTTPException(status_code=400, detail="You cannot delete your own account.")
     if user.role == "admin" and await _count_admins(db) <= 1:
-        raise HTTPException(status_code=400, detail="Cannot delete the last remaining administrator.")
+        raise HTTPException(
+            status_code=400, detail="Cannot delete the last remaining administrator."
+        )
 
     username = user.username
     await clear_recovery_codes(db, user.id)

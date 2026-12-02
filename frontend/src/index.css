@@ -82,19 +82,15 @@
   --radius-sm: 2px;
   --radius-md: 3px;
   --radius-lg: 4px;
-  --radius-xl: 6px;
   --radius-full: 9999px;
 
   /* Shadows — paper offset depths, never a halo */
-  --shadow-sm: 0 1px 2px rgba(18, 45, 53, 0.08);
   --shadow-md: 0 2px 6px rgba(18, 45, 53, 0.1), 0 1px 2px rgba(18, 45, 53, 0.06);
-  --shadow-lg: 0 6px 16px rgba(18, 45, 53, 0.12), 0 2px 4px rgba(18, 45, 53, 0.08);
   --shadow-glow: 0 2px 8px rgba(18, 45, 53, 0.12); /* legacy name: plain depth now */
 
   /* Transitions */
   --transition-fast: 150ms ease;
   --transition-base: 250ms ease;
-  --transition-slow: 350ms ease;
 
   /* Layout */
   --sidebar-width: 248px;
@@ -156,14 +152,12 @@
 
   --color-accent-selection: rgba(69, 181, 170, 0.3);
 
-  --dash-petrol: #12343d;
+  --dash-petrol: #dce8eb;
   --dash-teal: #45b5aa;
   --dash-marine: #85b3e3;
 
   /* Shadows stay plain ink offsets, never a halo */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 2px 6px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-lg: 0 6px 16px rgba(0, 0, 0, 0.5), 0 2px 4px rgba(0, 0, 0, 0.35);
   --shadow-glow: 0 2px 8px rgba(0, 0, 0, 0.5);
 }
 
@@ -427,16 +421,6 @@ summary:focus-visible {
   }
 }
 
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.5;
-  }
-}
-
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -445,10 +429,6 @@ summary:focus-visible {
 
 .animate-fade-in {
   animation: fadeIn var(--transition-base) ease-out;
-}
-
-.animate-pulse {
-  animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
 .animate-spin {

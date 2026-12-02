@@ -17,23 +17,22 @@ Usage::
 """
 
 import asyncio
-import json
 import logging
 from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.metrics_history import MetricsHistory
-from app.models.setting import Setting
-from app.routers.backup import BACKUP_SCHEDULE_KEY, load_backup_schedule
 from app.services.alerts import ThresholdAlerts, load_alert_config
 from app.services.audit_service import prune_old_audit_logs
 from app.services.backup_service import BackupService
 from app.services.maintenance import MaintenanceBusy, gate
 from app.services.marketplace_service import get_all_container_statuses
 from app.services.metrics_service import metrics_service
+from app.services.settings_store import load_backup_schedule, save_backup_schedule
+from app.utils.time import utc_now_naive
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +56,7 @@ async def _record_metrics(
         with gate.operation():
             snapshot = await metrics_service.get_snapshot(include_containers=False)
             row = MetricsHistory(
-                timestamp=datetime.utcnow(),
+                timestamp=utc_now_naive(),
                 cpu_percent=snapshot.cpu_percent,
                 ram_percent=snapshot.ram_percent,
                 ram_used_mb=snapshot.ram_used_mb,
@@ -97,7 +96,7 @@ async def _prune_old_metrics(session_factory: async_sessionmaker[AsyncSession]) 
     """
     try:
         with gate.operation():
-            cutoff = datetime.utcnow() - timedelta(days=HISTORY_TTL_DAYS)
+            cutoff = utc_now_naive() - timedelta(days=HISTORY_TTL_DAYS)
             async with session_factory() as session:
                 result = await session.execute(
                     delete(MetricsHistory).where(MetricsHistory.timestamp < cutoff)
@@ -164,14 +163,8 @@ async def _check_scheduled_backup(
 
         schedule["last_run_at"] = now.isoformat().replace("+00:00", "Z")
         schedule["last_status"] = status_note
-        serialized = json.dumps(schedule)
         async with session_factory() as session:
-            row = await session.execute(select(Setting).where(Setting.key == BACKUP_SCHEDULE_KEY))
-            setting = row.scalar_one_or_none()
-            if setting is None:
-                session.add(Setting(key=BACKUP_SCHEDULE_KEY, value=serialized))
-            else:
-                setting.value = serialized
+            await save_backup_schedule(session, schedule)
             await session.commit()
     except Exception as exc:
         logger.error("Scheduled backup check error: %s", exc)

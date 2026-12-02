@@ -1,9 +1,10 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { preflightSetup, initializeSetup } from '../api/setupApi';
+import LanguageSelect from '../components/LanguageSelect';
+import { fill } from '../i18n/dictionary';
 import { useI18n } from '../i18n/LanguageProvider';
-import { langNames, langs } from '../i18n/dictionary';
-import type { Lang } from '../i18n/dictionary';
 import type { SetupPreflightResult, SetupRequest } from '../types/setup';
+import { isLocalDomain } from '../utils/format';
 import './SetupWizard.css';
 
 interface SetupWizardProps {
@@ -17,16 +18,8 @@ const defaultPreflight: SetupPreflightResult = {
   checks: [],
 };
 
-function isIpOrLocalDomain(value: string): boolean {
-  const domain = value.trim().toLowerCase();
-  if (!domain) return true;
-  if (domain === 'localhost' || domain === '127.0.0.1') return true;
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(domain)) return true;
-  return domain.endsWith('.local') || domain.endsWith('.home.arpa') || domain.endsWith('.localhost');
-}
-
 export default function SetupWizard({ onInitialized }: SetupWizardProps) {
-  const { lang, dict, setLang } = useI18n();
+  const { dict } = useI18n();
   const initialDomain = window.location.hostname || 'localhost';
   const defaultOrigin = window.location.origin || 'http://localhost:3000';
   const [domain, setDomain] = useState(initialDomain);
@@ -43,9 +36,12 @@ export default function SetupWizard({ onInitialized }: SetupWizardProps) {
 
   const issuesSummary = useMemo(() => {
     if (!preflight.errors.length && !preflight.warnings.length) return '';
-    return `Errors: ${preflight.errors.length}, Warnings: ${preflight.warnings.length}`;
-  }, [preflight.errors.length, preflight.warnings.length]);
-  const localDomain = isIpOrLocalDomain(domain);
+    return fill(dict.setupIssuesSummary, {
+      errors: preflight.errors.length,
+      warnings: preflight.warnings.length,
+    });
+  }, [dict.setupIssuesSummary, preflight.errors.length, preflight.warnings.length]);
+  const localDomain = isLocalDomain(domain);
 
   function buildPayload(): SetupRequest {
     return {
@@ -105,26 +101,7 @@ export default function SetupWizard({ onInitialized }: SetupWizardProps) {
             <h1 className="setup-masthead__title">{dict.setupTitle}</h1>
             <p className="setup-masthead__subtitle">{dict.setupLead}</p>
           </div>
-          <select
-            aria-label={dict.navLanguage}
-            value={lang}
-            onChange={(e) => setLang(e.target.value as Lang)}
-            style={{
-              background: 'transparent',
-              color: 'inherit',
-              border: '1px solid rgba(255,255,255,0.4)',
-              borderRadius: '6px',
-              padding: '0.3rem 0.5rem',
-              fontSize: '0.85rem',
-              cursor: 'pointer',
-            }}
-          >
-            {langs.map((l) => (
-              <option key={l} value={l} style={{ color: '#111' }}>
-                {langNames[l]}
-              </option>
-            ))}
-          </select>
+          <LanguageSelect />
         </header>
 
         <form className="setup-sheet" onSubmit={(e) => void runInitialize(e)}>
@@ -225,13 +202,13 @@ export default function SetupWizard({ onInitialized }: SetupWizardProps) {
 
           <div className="setup-results">
             <div className="setup-results__summary">
-              <h2>Preflight Results</h2>
-              <span className="badge badge-info">{issuesSummary || 'No checks run yet'}</span>
+              <h2>{dict.setupPreflightResultsTitle}</h2>
+              <span className="badge badge-info">{issuesSummary || dict.setupNoChecksYet}</span>
             </div>
 
             {preflight.errors.length > 0 ? (
               <div className="setup-results__block setup-results__block--error">
-                <h3>Errors</h3>
+                <h3>{dict.setupErrorsHeading}</h3>
                 <ul>
                   {preflight.errors.map((issue) => (
                     <li key={`${issue.code}-${issue.message}`}>{issue.message}</li>
@@ -242,7 +219,7 @@ export default function SetupWizard({ onInitialized }: SetupWizardProps) {
 
             {preflight.warnings.length > 0 ? (
               <div className="setup-results__block setup-results__block--warn">
-                <h3>Warnings</h3>
+                <h3>{dict.setupWarningsHeading}</h3>
                 <ul>
                   {preflight.warnings.map((issue) => (
                     <li key={`${issue.code}-${issue.message}`}>{issue.message}</li>

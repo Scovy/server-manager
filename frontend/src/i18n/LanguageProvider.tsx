@@ -113,12 +113,3 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 export function useI18n(): I18n {
   return useContext(I18nContext);
 }
-
-/**
- * Content that is not localized yet: while the page language is Polish
- * it carries `lang="en"`, so assistive tech reads it with English rules.
- */
-export function EnUntilTranslated({ children }: { children: ReactNode }) {
-  const { lang } = useI18n();
-  return <div lang={lang === 'pl' ? 'en' : undefined}>{children}</div>;
-}

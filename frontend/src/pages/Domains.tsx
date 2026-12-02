@@ -5,7 +5,7 @@ import { fetchDomainsOverview, syncDomainRoutes } from '../api/domainsApi';
 import { fill } from '../i18n/dictionary';
 import { useI18n } from '../i18n/LanguageProvider';
 import type { DomainRouteStatus, DomainSslStatus } from '../types/domains';
-import { formatDate } from '../utils/format';
+import { formatDate, isLocalDomain } from '../utils/format';
 import './Domains.css';
 
 function getSslBadgeClass(status: DomainSslStatus): string {
@@ -13,18 +13,6 @@ function getSslBadgeClass(status: DomainSslStatus): string {
   if (status === 'error') return 'badge-danger';
   if (status === 'disabled' || status === 'local') return 'badge-info';
   return 'badge-warning';
-}
-
-function isLocalDomain(domain: string | null): boolean {
-  if (!domain) return true;
-  const host = domain.trim().toLowerCase().replace(/^\[|\]$/g, '');
-  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.lan')) {
-    return true;
-  }
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) {
-    return true;
-  }
-  return false;
 }
 
 export default function Domains() {

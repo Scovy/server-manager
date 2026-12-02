@@ -3,7 +3,7 @@ Docker images/prune, backup schedule/retention, 24h/7d history downsampling,
 test webhook, container alerts, and audit logs.
 """
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pyotp
@@ -15,6 +15,7 @@ from app.models.metrics_history import MetricsHistory
 from app.models.setting import Setting
 from app.services.alerts import ThresholdAlerts
 from app.services.backup_service import BackupService
+from app.utils.time import utc_now_naive
 
 
 @pytest.mark.asyncio
@@ -201,7 +202,7 @@ async def test_metrics_history_range_downsampling_and_test_webhook(
     client: AsyncClient, async_db: AsyncSession, admin_session: str
 ):
     headers = {"Authorization": f"Bearer {admin_session}"}
-    now = datetime.utcnow()
+    now = utc_now_naive()
     for i in range(150):
         async_db.add(
             MetricsHistory(

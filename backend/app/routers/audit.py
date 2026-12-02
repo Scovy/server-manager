@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.database import get_db
 from app.models.audit_log import AuditLog
@@ -25,7 +26,7 @@ async def list_audit_events(
     success: bool | None = Query(None),
 ) -> dict[str, Any]:
     """Return paginated audit log events ordered newest-first."""
-    filters = []
+    filters: list[ColumnElement[bool]] = []
     if action and action.strip():
         filters.append(AuditLog.action.ilike(f"%{action.strip()}%"))
     if success is not None:

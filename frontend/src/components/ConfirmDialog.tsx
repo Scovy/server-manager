@@ -15,8 +15,12 @@ export interface ConfirmDialogProps {
   onConfirm: (checked: boolean) => void;
 }
 
-export default function ConfirmDialog({
-  open,
+export default function ConfirmDialog(props: ConfirmDialogProps) {
+  if (!props.open) return null;
+  return <ConfirmDialogContent {...props} />;
+}
+
+function ConfirmDialogContent({
   title,
   description,
   confirmLabel,
@@ -34,14 +38,10 @@ export default function ConfirmDialog({
   const [checked, setChecked] = useState(checkboxDefaultChecked);
 
   useEffect(() => {
-    if (open) {
-      setChecked(checkboxDefaultChecked);
-      cancelRef.current?.focus();
-    }
-  }, [open, checkboxDefaultChecked]);
+    cancelRef.current?.focus();
+  }, []);
 
   useEffect(() => {
-    if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !busy) {
         onCancel();
@@ -49,9 +49,7 @@ export default function ConfirmDialog({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, busy, onCancel]);
-
-  if (!open) return null;
+  }, [busy, onCancel]);
 
   return (
     <div
@@ -91,7 +89,7 @@ export default function ConfirmDialog({
           <button
             ref={cancelRef}
             type="button"
-            className="btn"
+            className="btn btn-secondary"
             disabled={busy}
             onClick={onCancel}
           >

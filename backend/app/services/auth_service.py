@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 import secrets
 import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -20,7 +20,9 @@ from app.config import settings
 from app.models.recovery_code import UserRecoveryCode
 from app.models.setting import Setting
 from app.models.user import User
+from app.services.settings_store import delete_setting, get_setting, set_setting
 from app.services.setup_service import SETUP_INITIALIZED_KEY
+from app.utils.time import utc_now_naive
 
 ALGORITHM = "HS256"
 REFRESH_COOKIE_NAME = "refresh_token"
@@ -146,13 +148,10 @@ def _matched_totp_step(secret: str, code: str) -> int | None:
     now_step = int(time.time()) // totp.interval
     for offset in (-1, 0, 1):
         step = now_step + offset
-        if totp.verify(normalized, for_time=step * totp.interval, valid_window=0):
+        step_time = datetime.fromtimestamp(step * totp.interval, tz=timezone.utc)
+        if totp.verify(normalized, for_time=step_time, valid_window=0):
             return step
     return None
-
-
-def verify_totp_code(secret: str, code: str) -> bool:
-    return _matched_totp_step(secret, code) is not None
 
 
 async def _consume_totp_code(db: AsyncSession, user_id: int, secret: str, code: str) -> bool:
@@ -282,23 +281,26 @@ async def create_initial_admin(
 
 
 async def get_refresh_version(db: AsyncSession, user_id: int) -> int:
-    key = _refresh_version_key(user_id)
-    row = await db.execute(select(Setting).where(Setting.key == key))
-    setting = row.scalar_one_or_none()
-    if setting is None or setting.value is None:
+    raw = await get_setting(db, _refresh_version_key(user_id))
+    if raw is None:
         return 0
     try:
-        return max(int(setting.value), 0)
+        return max(int(raw), 0)
     except ValueError:
         return 0
 
 
 async def bump_refresh_version(db: AsyncSession, user_id: int) -> int:
-    current = await get_refresh_version(db, user_id)
-    next_version = current + 1
     key = _refresh_version_key(user_id)
     row = await db.execute(select(Setting).where(Setting.key == key))
     setting = row.scalar_one_or_none()
+    current = 0
+    if setting is not None and setting.value is not None:
+        try:
+            current = max(int(setting.value), 0)
+        except ValueError:
+            current = 0
+    next_version = current + 1
     if setting is None:
         db.add(Setting(key=key, value=str(next_version)))
     else:
@@ -308,13 +310,7 @@ async def bump_refresh_version(db: AsyncSession, user_id: int) -> int:
 
 async def create_pending_totp(db: AsyncSession, user_id: int) -> str:
     secret = generate_totp_secret()
-    key = _pending_totp_key(user_id)
-    row = await db.execute(select(Setting).where(Setting.key == key))
-    setting = row.scalar_one_or_none()
-    if setting is None:
-        db.add(Setting(key=key, value=secret))
-    else:
-        setting.value = secret
+    await set_setting(db, _pending_totp_key(user_id), secret)
     return secret
 
 
@@ -372,20 +368,11 @@ def _pending_totp_key(user_id: int) -> str:
 
 
 async def _get_pending_totp(db: AsyncSession, user_id: int) -> str | None:
-    key = _pending_totp_key(user_id)
-    row = await db.execute(select(Setting).where(Setting.key == key))
-    setting = row.scalar_one_or_none()
-    if setting is None or setting.value is None:
-        return None
-    return setting.value
+    return await get_setting(db, _pending_totp_key(user_id))
 
 
 async def _clear_pending_totp(db: AsyncSession, user_id: int) -> None:
-    key = _pending_totp_key(user_id)
-    row = await db.execute(select(Setting).where(Setting.key == key))
-    setting = row.scalar_one_or_none()
-    if setting is not None:
-        await db.delete(setting)
+    await delete_setting(db, _pending_totp_key(user_id))
 
 
 async def count_users(db: AsyncSession) -> int:
@@ -448,7 +435,7 @@ async def consume_recovery_code(db: AsyncSession, user_id: int, raw_code: str) -
     for item in candidates:
         matched = await asyncio.to_thread(verify_password, normalized, item.code_hash)
         if matched:
-            item.used_at = datetime.utcnow()
+            item.used_at = utc_now_naive()
             return True
     return False
 

@@ -13,6 +13,7 @@ services:
     environment:
       SETUP_CONFIG_ROOT: /workspace
       CADDY_CONTAINER_NAME: homelab_caddy
+      CADDY_ACME_DNS_PROVIDER: ${CADDY_ACME_DNS_PROVIDER:-}
     volumes:
       - ./:/workspace
       # Mount SQLite database file inside a persistent volume

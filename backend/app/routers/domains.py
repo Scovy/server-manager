@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import ipaddress
 import socket
 import ssl
 from dataclasses import dataclass
@@ -20,8 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models.app import App
 from app.models.setting import Setting
+from app.services.caddy_routes import sync_caddy_marketplace_routes
 from app.services.domain_utils import is_local_target, normalize_base_domain, normalize_domain
-from app.services.marketplace_service import sync_caddy_marketplace_routes
 from app.services.setup_service import _repo_root
 
 router = APIRouter(prefix="/api/domains", tags=["domains"])
@@ -84,14 +83,6 @@ def _to_bool(value: str | None, default: bool = False) -> bool:
     if value is None:
         return default
     return value.strip().lower() in _TRUTHY
-
-
-def _normalize_domain(value: str | None) -> str | None:
-    return normalize_domain(value)
-
-
-def _is_local_target(host: str) -> bool:
-    return is_local_target(host)
 
 
 def _extract_name(entries: object) -> str | None:
@@ -195,7 +186,7 @@ def _probe_route_ssl(
             check_message="HTTPS is disabled in setup configuration.",
         )
 
-    if _is_local_target(host):
+    if is_local_target(host):
         return _RouteProbe(
             dns_resolves=True,
             resolved_ips=[host],
@@ -331,7 +322,7 @@ async def get_domains_overview(
 ) -> DomainsOverviewResponse:
     """Return setup domain configuration and per-route SSL visibility."""
     values = await _load_setup_values(db)
-    domain = _normalize_domain(values.get("setup_domain"))
+    domain = normalize_domain(values.get("setup_domain"))
     https_enabled = _to_bool(values.get("setup_https_enabled"), default=True)
     acme_email = values.get("setup_acme_email")
     acme_staging = _to_bool(values.get("setup_acme_staging"), default=False)
@@ -342,7 +333,9 @@ async def get_domains_overview(
 
         base_domain = normalize_base_domain(domain)
         if base_domain:
-            apps = await db.execute(select(App.app_name, App.host_port).order_by(App.app_name.asc()))
+            apps = await db.execute(
+                select(App.app_name, App.host_port).order_by(App.app_name.asc())
+            )
             for app_name, host_port in apps.all():
                 route_specs.append(
                     (
@@ -401,7 +394,7 @@ async def get_domains_overview(
 async def sync_domain_routes(db: AsyncSession = Depends(get_db)) -> dict[str, str]:
     """Force-sync marketplace domain routes into Caddy include configuration."""
     values = await _load_setup_values(db)
-    domain = _normalize_domain(values.get("setup_domain"))
+    domain = normalize_domain(values.get("setup_domain"))
     https_enabled = _to_bool(values.get("setup_https_enabled"), default=True)
 
     rows = await db.execute(select(App.app_name, App.host_port))

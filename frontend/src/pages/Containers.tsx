@@ -16,144 +16,32 @@ import {
 } from '../api/containersApi';
 import { fetchInstalledApps } from '../api/marketplaceApi';
 import ConfirmDialog from '../components/ConfirmDialog';
-import ContainerConfigPanel, { type EnvRow } from '../components/containers/ContainerConfigPanel';
+import ContainerConfigPanel from '../components/containers/ContainerConfigPanel';
+import ContainerListPanel from '../components/containers/ContainerListPanel';
 import ContainerLogsPanel from '../components/containers/ContainerLogsPanel';
-import ExecTerminal from '../components/ExecTerminal';
+import ContainerOverviewTab from '../components/containers/ContainerOverviewTab';
+import ContainerTerminalTab from '../components/containers/ContainerTerminalTab';
 import { dockerStatusWord, fill } from '../i18n/dictionary';
 import { useI18n } from '../i18n/LanguageProvider';
 import type { ContainerDetail, ContainerItem, ContainerStats } from '../types/containers';
 import type { InstalledApp } from '../types/marketplace';
-import { resolveAppUrl } from '../utils/format';
+import {
+  formatPublishedPorts,
+  resolveContainerUrl,
+  statusBadgeClass,
+} from '../utils/containerUrl';
+import {
+  createEnvRowId,
+  isSecretKey,
+  parseEnvRows,
+  serializeEnvRows,
+  type EnvRow,
+} from '../utils/env';
+import { sanitizeDetail } from '../utils/format';
 import './Containers.css';
 
 type ContainerAction = 'start' | 'stop' | 'restart' | 'kill';
 type DetailTab = 'overview' | 'logs' | 'config' | 'terminal';
-
-const SECRET_KEY_PATTERN = /(pass|secret|token|key|pwd|auth|credential|private)/i;
-
-function createRowId(): string {
-  return `${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
-}
-
-function isSecretKey(key: string): boolean {
-  return SECRET_KEY_PATTERN.test(key.trim());
-}
-
-function parseEnvRows(content: string): EnvRow[] {
-  return content
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.startsWith('#') && line.includes('='))
-    .map((line) => {
-      const index = line.indexOf('=');
-      const key = line.slice(0, index).trim();
-      const value = line.slice(index + 1);
-      const secret = isSecretKey(key);
-      return {
-        id: createRowId(),
-        key,
-        value,
-        isSecret: secret,
-        masked: secret,
-      };
-    });
-}
-
-function envRowsToText(rows: EnvRow[]): string {
-  if (rows.length === 0) return '';
-  const lines = rows
-    .map((row) => `${row.key.trim()}=${row.value}`)
-    .filter((line) => !line.startsWith('='));
-  return lines.join('\n') + '\n';
-}
-
-function statusBadgeClass(status: string): string {
-  if (status === 'running') return 'badge-success';
-  if (status === 'paused' || status === 'restarting') return 'badge-warning';
-  return 'badge-danger';
-}
-
-// Backend errors can embed raw Docker internals (local socket/npipe URLs);
-// those never belong in the UI, only in the browser console.
-function sanitizeDetail(detail: string): string {
-  const withoutUrls = detail
-    .replace(/\b(?:https?|http\+docker|unix|docker|ws|tcp):\/\/\S+/gi, '(see server logs)')
-    .trim();
-  return withoutUrls.length > 140 ? `${withoutUrls.slice(0, 137)}…` : withoutUrls;
-}
-
-function formatPublishedPorts(ports: Record<string, unknown>): string[] {
-  const entries: string[] = [];
-  for (const [containerSpec, binding] of Object.entries(ports)) {
-    if (!Array.isArray(binding) || binding.length === 0) continue;
-    for (const item of binding) {
-      if (!item || typeof item !== 'object') continue;
-      const hostPort = (item as { HostPort?: string }).HostPort;
-      const hostIp = (item as { HostIp?: string }).HostIp;
-      if (!hostPort) continue;
-      const prefix = hostIp && hostIp !== '0.0.0.0' && hostIp !== '::' ? `${hostIp}:` : '';
-      entries.push(`${prefix}${hostPort} -> ${containerSpec}`);
-    }
-  }
-  return entries;
-}
-
-function resolveContainerUrl(
-  container: ContainerDetail | null,
-  appUrlsByContainer: Record<string, string>,
-): string | null {
-  if (!container) return null;
-
-  const normalizedName = container.name.startsWith('/') ? container.name.slice(1) : container.name;
-  const marketplaceUrl = appUrlsByContainer[normalizedName];
-  if (marketplaceUrl) {
-    return resolveAppUrl(marketplaceUrl);
-  }
-
-  const preferredContainerPorts = [80, 8080, 3000, 8096, 9000, 5000];
-  const candidates: Array<{ containerPort: number; hostPort: number; hostIp: string }> = [];
-  const ports = container.ports as Record<string, unknown>;
-
-  for (const [containerSpec, binding] of Object.entries(ports)) {
-    if (!Array.isArray(binding) || binding.length === 0) continue;
-
-    const [containerPortRaw] = containerSpec.split('/');
-    const containerPort = Number(containerPortRaw);
-    if (!Number.isInteger(containerPort)) continue;
-
-    for (const item of binding) {
-      if (!item || typeof item !== 'object') continue;
-      const hostPortRaw = (item as { HostPort?: string }).HostPort;
-      const hostIpRaw = (item as { HostIp?: string }).HostIp;
-      const hostPort = Number(hostPortRaw);
-      if (!Number.isInteger(hostPort)) continue;
-      candidates.push({
-        containerPort,
-        hostPort,
-        hostIp: hostIpRaw || '',
-      });
-    }
-  }
-
-  if (candidates.length === 0) return null;
-
-  candidates.sort((a, b) => {
-    const aIndex = preferredContainerPorts.indexOf(a.containerPort);
-    const bIndex = preferredContainerPorts.indexOf(b.containerPort);
-    const aScore = aIndex === -1 ? 999 : aIndex;
-    const bScore = bIndex === -1 ? 999 : bIndex;
-    if (aScore !== bScore) return aScore - bScore;
-    return a.hostPort - b.hostPort;
-  });
-
-  const selected = candidates[0];
-  const host =
-    selected.hostIp && selected.hostIp !== '0.0.0.0' && selected.hostIp !== '::'
-      ? selected.hostIp
-      : window.location.hostname;
-
-  return `${window.location.protocol}//${host}:${selected.hostPort}`;
-}
 
 export default function Containers() {
   const { dict } = useI18n();
@@ -527,7 +415,7 @@ export default function Containers() {
     setError('');
     setRecoveryNotice('');
     try {
-      const nextEnvText = envRowsToText(envRows);
+      const nextEnvText = serializeEnvRows(envRows);
       await updateEnvText(id, nextEnvText);
       if (selectedIdRef.current === id) {
         setConfigDirty(false);
@@ -564,7 +452,7 @@ export default function Containers() {
     setEnvRows((prev) => [
       ...prev,
       {
-        id: createRowId(),
+        id: createEnvRowId(),
         key: '',
         value: '',
         isSecret: false,
@@ -709,50 +597,13 @@ export default function Containers() {
         </div>
       ) : (
         <div className="containers-grid">
-          <section className="ops-section">
-            <div className="ops-section__head">
-              <h2 className="ops-section__title">{dict.containersTitle}</h2>
-            </div>
-            <div className="ops-section__body">
-              <input
-                type="search"
-                className="input"
-                placeholder={dict.containersSearchPlaceholder}
-                aria-label={dict.containersSearchPlaceholder}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                data-testid="containers-search"
-              />
-              {visibleContainers.length === 0 ? (
-                <p className="ops-empty" data-testid="containers-empty-list">
-                  {search.trim() ? dict.containersEmptySearch : dict.containersEmptyList}
-                </p>
-              ) : (
-                <div className="containers-list__items" data-testid="containers-list">
-                  {visibleContainers.map((container) => (
-                    <button
-                      type="button"
-                      key={container.id}
-                      className={`containers-list__item ${selectedId === container.id ? 'is-active' : ''}`}
-                      aria-pressed={selectedId === container.id}
-                      onClick={() => setSelectedId(container.id)}
-                    >
-                      <div className="containers-list__row">
-                        <strong>{container.name}</strong>
-                        <span className={`badge ${statusBadgeClass(container.status)}`}>
-                          {dockerStatusWord(dict, container.status)}
-                        </span>
-                      </div>
-                      <div className="containers-list__meta">
-                        <span title={container.image}>{container.image}</span>
-                        <span title={container.id}>{container.id}</span>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </section>
+          <ContainerListPanel
+            containers={visibleContainers}
+            selectedId={selectedId}
+            search={search}
+            onSearchChange={setSearch}
+            onSelect={setSelectedId}
+          />
 
           <section className="ops-section containers-detail" data-testid="containers-detail">
             <div className="ops-section__head containers-detail__head">
@@ -863,86 +714,19 @@ export default function Containers() {
                   </div>
 
                   {activeTab === 'overview' ? (
-                    <div className="containers-overview" role="tabpanel">
-                      <dl className="ops-facts containers-detail__stats">
-                        <div>
-                          <dt className="ops-fact__label">{dict.containersOverviewImage}</dt>
-                          <dd className="ops-fact__value containers-overview__mono">{selected.image}</dd>
-                        </div>
-                        <div>
-                          <dt className="ops-fact__label">{dict.containersOverviewStatus}</dt>
-                          <dd className="ops-fact__value">
-                            {dockerStatusWord(dict, selected.status)}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="ops-fact__label">{dict.containersOverviewCpu}</dt>
-                          <dd className="ops-fact__value">
-                            {stats ? `${stats.cpu_percent.toFixed(2)}%` : '—'}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="ops-fact__label">{dict.containersOverviewMemory}</dt>
-                          <dd className="ops-fact__value">
-                            {stats
-                              ? `${stats.memory_usage_mb.toFixed(1)} / ${stats.memory_limit_mb.toFixed(1)} MB`
-                              : '—'}
-                          </dd>
-                        </div>
-                      </dl>
-
-                      <div className="containers-overview__lists">
-                        <div>
-                          <h3 className="ops-subhead">{dict.containersOverviewPorts}</h3>
-                          {publishedPorts.length === 0 ? (
-                            <p className="ops-empty">{dict.containersOverviewNoPorts}</p>
-                          ) : (
-                            <ul className="containers-overview__items">
-                              {publishedPorts.map((port) => (
-                                <li key={port} className="containers-overview__mono">
-                                  {port}
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </div>
-                        <div>
-                          <h3 className="ops-subhead">{dict.containersOverviewMounts}</h3>
-                          {selected.raw.mounts.length === 0 ? (
-                            <p className="ops-empty">{dict.containersOverviewNoMounts}</p>
-                          ) : (
-                            <ul className="containers-overview__items">
-                              {selected.raw.mounts.map((mount, idx) => {
-                                const src =
-                                  typeof mount.source === 'string' && mount.source
-                                    ? mount.source
-                                    : '(volume)';
-                                const dst =
-                                  typeof mount.destination === 'string' && mount.destination
-                                    ? mount.destination
-                                    : '/';
-                                return (
-                                  <li
-                                    key={`${src}-${dst}-${idx}`}
-                                    className="containers-overview__mono"
-                                  >
-                                    {src} → {dst}
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          )}
-                        </div>
-                      </div>
-                    </div>
+                    <ContainerOverviewTab
+                      container={selected}
+                      stats={stats}
+                      publishedPorts={publishedPorts}
+                    />
                   ) : null}
 
                   {activeTab === 'logs' ? (
                     <div role="tabpanel">
                       <ContainerLogsPanel
+                        key={selectedId}
                         containerId={selectedId}
                         containerName={selected.name}
-                        sanitizeDetail={sanitizeDetail}
                         onContainerNotFound={handleLogsNotFound}
                       />
                     </div>
@@ -976,42 +760,14 @@ export default function Containers() {
                   ) : null}
 
                   {activeTab === 'terminal' ? (
-                    <div className="containers-terminal-panel" role="tabpanel">
-                      {!isRunning ? (
-                        <p className="ops-empty">{dict.containersTerminalStopped}</p>
-                      ) : (
-                        <>
-                          <div className="containers-terminal-panel__bar">
-                            <label className="containers-toggle" htmlFor="terminal-shell-select">
-                              {dict.containersTerminalShell}
-                              <select
-                                id="terminal-shell-select"
-                                className="input containers-terminal-panel__select"
-                                value={terminalShell}
-                                onChange={(e) =>
-                                  setTerminalShell(e.target.value as '/bin/sh' | '/bin/bash')
-                                }
-                              >
-                                <option value="/bin/sh">/bin/sh</option>
-                                <option value="/bin/bash">/bin/bash</option>
-                              </select>
-                            </label>
-                            <button
-                              type="button"
-                              className="btn btn-secondary"
-                              onClick={() => setTerminalSessionKey((k) => k + 1)}
-                            >
-                              {dict.containersTerminalReconnect}
-                            </button>
-                          </div>
-                          <ExecTerminal
-                            containerId={selectedId}
-                            shell={terminalShell}
-                            sessionKey={terminalSessionKey}
-                          />
-                        </>
-                      )}
-                    </div>
+                    <ContainerTerminalTab
+                      containerId={selectedId}
+                      isRunning={isRunning}
+                      shell={terminalShell}
+                      sessionKey={terminalSessionKey}
+                      onShellChange={setTerminalShell}
+                      onReconnect={() => setTerminalSessionKey((k) => k + 1)}
+                    />
                   ) : null}
                 </>
               )}

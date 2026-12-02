@@ -50,7 +50,7 @@ function isTokenUsable(token: string | null, leewaySeconds = 30): boolean {
   }
 }
 
-export function getStoredAccessToken(): string | null {
+function getStoredAccessToken(): string | null {
   return window.localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
 }
 
@@ -58,7 +58,7 @@ export function setStoredAccessToken(token: string): void {
   window.localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token);
 }
 
-export function clearStoredAccessToken(): void {
+function clearStoredAccessToken(): void {
   window.localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
 }
 
@@ -97,7 +97,7 @@ export async function createInitialAdmin(
   return data;
 }
 
-export function refreshSession(): Promise<AuthSuccessResponse | null> {
+function refreshSession(): Promise<AuthSuccessResponse | null> {
   const gen = sessionGeneration;
   pendingRefresh ??= requestRefresh(gen).finally(() => {
     pendingRefresh = undefined;
@@ -164,7 +164,7 @@ export async function openAdminSocket(path: string, signal: AbortSignal): Promis
   return new WebSocket(url, ['homelab.v1', accessToken!]);
 }
 
-export async function fetchCurrentUser(): Promise<AuthUser> {
+async function fetchCurrentUser(): Promise<AuthUser> {
   const res = await fetch(`${BASE}/me`, {
     headers: {
       ...authHeader(),

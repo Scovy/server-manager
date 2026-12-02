@@ -9,7 +9,6 @@ Endpoints:
 
 import asyncio
 import ipaddress
-import json
 import logging
 import socket
 import time
@@ -18,7 +17,15 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,14 +34,13 @@ from app.config import settings
 from app.database import get_db
 from app.dependencies.auth import WS_PROTOCOL, require_admin_user
 from app.models.metrics_history import MetricsHistory
-from app.models.setting import Setting
 from app.models.user import User
 from app.services.alerts import ALERT_CONFIG_KEY, load_alert_config
 from app.services.audit_service import record_audit_event
 from app.services.metrics_broadcaster import MetricsBroadcaster
-from app.services.metrics_service import (
-    metrics_service,
-)
+from app.services.metrics_service import metrics_service
+from app.services.settings_store import set_json_setting
+from app.utils.time import utc_now_naive
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +170,7 @@ async def get_metrics_history(
 ) -> list[dict[str, Any]]:
     """Return stored metrics history rows, optionally downsampled for 24h / 7d windows."""
     if range_window is not None:
-        cutoff = datetime.utcnow() - _RANGE_DELTAS[range_window]
+        cutoff = utc_now_naive() - _RANGE_DELTAS[range_window]
         stmt = (
             select(MetricsHistory)
             .where(MetricsHistory.timestamp >= cutoff)
@@ -278,7 +284,8 @@ def _validate_webhook_url(raw_url: str) -> str:
     except ValueError:
         # Hostname — optionally verify resolved IPs if DNS responds.
         try:
-            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+            default_port = 443 if parsed.scheme == "https" else 80
+            infos = socket.getaddrinfo(host, parsed.port or default_port)
             for info in infos:
                 addr = info[4][0]
                 if not isinstance(addr, str):
@@ -316,21 +323,17 @@ async def update_alert_config(
         _validate_webhook_url, str(current.get("webhook_url") or "")
     )
 
-    serialized = json.dumps(current)
+    await set_json_setting(db, ALERT_CONFIG_KEY, current)
 
-    # Upsert — update if row exists, insert otherwise
-    result = await db.execute(select(Setting).where(Setting.key == ALERT_CONFIG_KEY))
-    setting = result.scalar_one_or_none()
-
-    if setting:
-        setting.value = serialized
-    else:
-        db.add(Setting(key=ALERT_CONFIG_KEY, value=serialized))
-
+    target_summary = (
+        f"cpu={current['cpu_threshold']}% "
+        f"ram={current['ram_threshold']}% "
+        f"disk={current['disk_threshold']}%"
+    )
     await record_audit_event(
         db,
         action="alerts.update",
-        target=f"cpu={current['cpu_threshold']}% ram={current['ram_threshold']}% disk={current['disk_threshold']}%",
+        target=target_summary,
         user_id=current_user.id,
         request=request,
         success=True,
@@ -347,17 +350,19 @@ async def test_alert_webhook(
 ) -> dict[str, str]:
     """Send a test notification to the configured or supplied webhook URL."""
     stored = await load_alert_config(db)
-    raw_url = (payload.webhook_url if payload and payload.webhook_url is not None else stored.get("webhook_url")) or ""
+    raw_url = (
+        payload.webhook_url
+        if payload and payload.webhook_url is not None
+        else stored.get("webhook_url")
+    ) or ""
     url = await asyncio.to_thread(_validate_webhook_url, str(raw_url))
     if not url:
         raise HTTPException(status_code=400, detail="Webhook URL is required to send a test alert.")
 
     try:
         async with httpx.AsyncClient(timeout=5) as client:
-            response = await client.post(
-                url,
-                json={"content": "**Homelab Dashboard — Test Alert**\nWebhook delivery is working."},
-            )
+            test_message = "**Homelab Dashboard — Test Alert**\nWebhook delivery is working."
+            response = await client.post(url, json={"content": test_message})
             response.raise_for_status()
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise HTTPException(

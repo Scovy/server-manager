@@ -1,14 +1,13 @@
 """Threshold notifications evaluated by the server's metrics scheduler."""
-import json
+
 import logging
 from typing import Any
 
 import httpx
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.setting import Setting
 from app.services.metrics_service import MetricsSnapshot
+from app.services.settings_store import get_json_setting
 
 logger = logging.getLogger(__name__)
 ALERT_CONFIG_KEY = "alert_config"
@@ -27,27 +26,8 @@ DEFAULT_ALERT_CONFIG: dict[str, Any] = {
 
 
 async def load_alert_config(db: AsyncSession) -> dict[str, Any]:
-    """Load alert configuration from the settings table.
-
-    Returns the stored JSON value, or DEFAULT_ALERT_CONFIG if not yet set.
-
-    Args:
-        db: Async database session.
-
-    Returns:
-        Alert configuration dictionary.
-    """
-    row = await db.execute(select(Setting).where(Setting.key == ALERT_CONFIG_KEY))
-    setting = row.scalar_one_or_none()
-    if setting is None or not setting.value:
-        return DEFAULT_ALERT_CONFIG.copy()
-    try:
-        data = json.loads(str(setting.value))
-        if not isinstance(data, dict):
-            return DEFAULT_ALERT_CONFIG.copy()
-        return {**DEFAULT_ALERT_CONFIG, **data}
-    except (json.JSONDecodeError, ValueError, TypeError):
-        return DEFAULT_ALERT_CONFIG.copy()
+    """Load alert configuration from the settings table."""
+    return await get_json_setting(db, ALERT_CONFIG_KEY, DEFAULT_ALERT_CONFIG)
 
 
 
@@ -93,7 +73,7 @@ class ThresholdAlerts:
     async def evaluate_containers(
         self, container_statuses: dict[str, str], config: dict[str, Any]
     ) -> None:
-        """Fire a deduplicated alert when a container becomes unhealthy/restarting/dead or crashes."""
+        """Fire a deduplicated alert when a container becomes unhealthy, dead, or crashes."""
         if not config.get("container_alerts_enabled") or not config.get("webhook_url"):
             return
 
@@ -110,7 +90,9 @@ class ThresholdAlerts:
 
         # Clear recovery for containers no longer failing.
         self.alerted_containers.intersection_update(unhealthy_now)
-        new_lines = [msg for name, msg in unhealthy_now.items() if name not in self.alerted_containers]
+        new_lines = [
+            msg for name, msg in unhealthy_now.items() if name not in self.alerted_containers
+        ]
         if not new_lines:
             return
 

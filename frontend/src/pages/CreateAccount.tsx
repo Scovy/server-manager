@@ -24,7 +24,7 @@ export default function CreateAccount({ onCreated }: CreateAccountProps) {
     setError('');
 
     if (!username.trim()) {
-      setError(`${dict.authUsername} is required.`);
+      setError(dict.authUsernameRequired);
       return;
     }
     if (password.length < 8) {
@@ -57,7 +57,7 @@ export default function CreateAccount({ onCreated }: CreateAccountProps) {
       title={dict.authCreateTitle}
       subtitle={dict.authCreateLead}
       lead={dict.authCreateLead}
-      panelMeta="Version 0.1.0 · First-run"
+      panelMeta={dict.authPanelMetaFirstRun}
     >
       <form className="auth-form" onSubmit={handleSubmit}>
         {error ? (

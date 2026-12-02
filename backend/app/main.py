@@ -30,7 +30,6 @@ from app.routers import (
     setup,
     users,
 )
-from app.services.docker_client import docker_client_manager
 from app.services.maintenance import MaintenanceMiddleware
 from app.services.scheduler import start_scheduler, stop_scheduler
 
@@ -55,7 +54,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             pass
     await metrics.broadcaster.shutdown()
     stop_scheduler(scheduler)
-    docker_client_manager.reset()
     logger.info("Shutting down Homelab Dashboard...")
 
 

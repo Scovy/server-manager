@@ -72,7 +72,7 @@ export default function Login() {
     <AuthLayout
       title={dict.authSignInTitle}
       subtitle={dict.authSignInLead}
-      lead="Server operations in the browser, without opening SSH for routine tasks."
+      lead={dict.authPanelLead}
       points={[
         dict.navDashboard,
         dict.navContainers,
@@ -80,7 +80,7 @@ export default function Login() {
         dict.navDomains,
         dict.navBackup,
       ]}
-      panelMeta="Version 0.1.0 · Self-hosted"
+      panelMeta={dict.authPanelMetaSelfHosted}
     >
       <form className="auth-form" onSubmit={handleSubmit} id="login-form">
         {error && (
@@ -91,7 +91,7 @@ export default function Login() {
         )}
         {notice && !error ? (
           <div className="notice notice--info" role="status">
-            <span className="notice__stamp notice__stamp--info">Notice</span>
+            <span className="notice__stamp notice__stamp--info">{dict.commonNoticeStamp}</span>
             {notice}
           </div>
         ) : null}

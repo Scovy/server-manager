@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import ipaddress
+import asyncio
 import logging
 import os
 import re
@@ -19,6 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.setting import Setting
 from app.models.user import User
+from app.services.domain_utils import is_local_target, normalize_domain
+from app.services.settings_store import set_setting
 
 SETUP_INITIALIZED_KEY = "setup_initialized"
 logger = logging.getLogger(__name__)
@@ -69,7 +71,6 @@ def _repo_root() -> Path:
         Path(__file__).resolve().parents[3],
         Path.cwd(),
         Path("/workspace"),
-        Path("/vagrant"),
     ]
     markers = ("docker-compose.prod.yml", "docker-compose.yml", ".env.example", "caddy")
 
@@ -96,24 +97,11 @@ def resolve_env_paths() -> tuple[Path, Path]:
 
 
 def _normalize_domain(value: str) -> str:
-    domain = value.strip().lower()
-    domain = domain.replace("http://", "").replace("https://", "")
-    domain = domain.split("/", 1)[0]
-    return domain
+    return normalize_domain(value) or ""
 
 
 def _is_local_or_ip_target(domain: str) -> bool:
-    if not domain:
-        return False
-
-    if domain in {"localhost"}:
-        return True
-
-    try:
-        ipaddress.ip_address(domain)
-        return True
-    except ValueError:
-        return domain.endswith((".localhost", ".local", ".internal", ".home.arpa"))
+    return is_local_target(domain)
 
 
 def _check_bindable(port: int) -> bool:
@@ -248,7 +236,10 @@ def _restart_caddy_container() -> tuple[str, str]:
             ["sh", "-lc", "caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile"]
         )
         if getattr(reload_res, "exit_code", 1) == 0:
-            return ("applied", f"Reloaded container {container_name} with updated domain/SSL config.")
+            return (
+                "applied",
+                f"Reloaded container {container_name} with updated domain/SSL config.",
+            )
         container.restart(timeout=20)
         return ("applied", f"Restarted container {container_name} with updated domain/SSL config.")
     except NotFound:
@@ -363,8 +354,10 @@ def run_preflight(payload: SetupPayload) -> SetupPreflightResult:
 
     try:
         client = docker.from_env()
-        client.ping()
-        client.close()
+        try:
+            client.ping()
+        finally:
+            client.close()
         checks.append(SetupCheck("docker", "pass", "Docker daemon is reachable."))
     except DockerException as exc:
         errors.append(
@@ -451,7 +444,7 @@ def run_preflight(payload: SetupPayload) -> SetupPreflightResult:
 
 
 async def initialize_setup(db: AsyncSession, payload: SetupPayload) -> dict[str, object]:
-    result = run_preflight(payload)
+    result = await asyncio.to_thread(run_preflight, payload)
     if not result.valid:
         return {
             "status": "error",
@@ -505,12 +498,7 @@ async def initialize_setup(db: AsyncSession, payload: SetupPayload) -> dict[str,
     }
 
     for key, value in values.items():
-        row = await db.execute(select(Setting).where(Setting.key == key))
-        setting = row.scalar_one_or_none()
-        if setting is None:
-            db.add(Setting(key=key, value=value))
-        else:
-            setting.value = value
+        await set_setting(db, key, value)
 
     return {
         "status": "ok",

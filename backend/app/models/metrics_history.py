@@ -6,6 +6,7 @@ from sqlalchemy import DateTime, Float, Index, Integer
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models import Base
+from app.utils.time import utc_now_naive
 
 
 class MetricsHistory(Base):
@@ -28,7 +29,7 @@ class MetricsHistory(Base):
     __tablename__ = "metrics_history"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    timestamp: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    timestamp: Mapped[datetime] = mapped_column(DateTime, default=utc_now_naive, nullable=False)
     cpu_percent: Mapped[float] = mapped_column(Float, nullable=False)
     ram_percent: Mapped[float] = mapped_column(Float, nullable=False)
     ram_used_mb: Mapped[int] = mapped_column(Integer, nullable=False)

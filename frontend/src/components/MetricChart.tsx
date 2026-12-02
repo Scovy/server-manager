@@ -16,7 +16,15 @@ import {
   YAxis,
 } from 'recharts';
 import type { ValuePoint } from '../metrics/metricsSeries';
+import type { MetricsRange } from '../types/metrics';
 import { useI18n } from '../i18n/LanguageProvider';
+import {
+  CHART_TOOLTIP_CONTENT_STYLE,
+  CHART_TOOLTIP_ITEM_STYLE,
+  CHART_TOOLTIP_LABEL_STYLE,
+  formatChartAxisTick,
+  formatChartTooltipLabel,
+} from './charts/chartUtils';
 import './MetricChart.css';
 
 interface MetricChartProps {
@@ -32,6 +40,10 @@ interface MetricChartProps {
   xDomain: [number, number];
   /** X tick positions in epoch ms. */
   ticks: number[];
+  /** Selected time range window (defaults to '1h'). */
+  range?: MetricsRange;
+  /** Optional override for the range subtitle shown in the chart header. */
+  rangeLabel?: string;
 }
 
 function MetricChart({
@@ -41,20 +53,17 @@ function MetricChart({
   unit,
   xDomain,
   ticks,
+  range = '1h',
+  rangeLabel,
 }: MetricChartProps) {
   const { dict, locale, formatNumber } = useI18n();
-  const formatMinute = (ts: number) =>
-    new Date(ts).toLocaleTimeString(locale, {
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    });
+  const formatTick = (ts: number) => formatChartAxisTick(ts, locale, range);
 
   return (
     <article className="card metric-chart">
       <header className="metric-chart__header">
         <h3 className="metric-chart__title">{title}</h3>
-        <span className="metric-chart__range">{dict.chartRange}</span>
+        <span className="metric-chart__range">{rangeLabel ?? dict.chartRange}</span>
       </header>
       <div className="metric-chart__container">
         <ResponsiveContainer width="100%" height="100%">
@@ -65,7 +74,7 @@ function MetricChart({
               type="number"
               domain={xDomain}
               ticks={ticks}
-              tickFormatter={formatMinute}
+              tickFormatter={formatTick}
               // Fixed window: overflow skews/clock drift clip instead of expanding the domain
               allowDataOverflow
               stroke="var(--color-text-muted)"
@@ -83,17 +92,11 @@ function MetricChart({
               domain={[0, 100]}
             />
             <Tooltip
-              contentStyle={{
-                backgroundColor: 'var(--color-bg-card)',
-                borderColor: 'var(--color-border)',
-                borderRadius: 'var(--radius-md)',
-                color: 'var(--color-text-primary)',
-                boxShadow: 'var(--shadow-md)',
-              }}
-              itemStyle={{ color: 'var(--color-text-primary)', fontWeight: 600 }}
+              contentStyle={CHART_TOOLTIP_CONTENT_STYLE}
+              itemStyle={CHART_TOOLTIP_ITEM_STYLE}
               formatter={(value: unknown) => [`${formatNumber(Number(value) || 0, 1)}${unit}`, title]}
-              labelFormatter={(ts: unknown) => new Date(Number(ts)).toLocaleTimeString(locale)}
-              labelStyle={{ color: 'var(--color-text-muted)', marginBottom: '4px' }}
+              labelFormatter={(ts: unknown) => formatChartTooltipLabel(Number(ts), locale, range)}
+              labelStyle={CHART_TOOLTIP_LABEL_STYLE}
             />
             <Area
               type="monotone"

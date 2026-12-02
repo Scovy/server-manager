@@ -1,15 +1,11 @@
 import CodeMirror from '@uiw/react-codemirror';
 import { yaml as yamlLang } from '@codemirror/lang-yaml';
+import { fill } from '../../i18n/dictionary';
 import { useI18n } from '../../i18n/LanguageProvider';
 import { useResolvedTheme } from '../../theme/theme';
+import type { EnvRow } from '../../utils/env';
 
-export interface EnvRow {
-  id: string;
-  key: string;
-  value: string;
-  isSecret: boolean;
-  masked: boolean;
-}
+export type { EnvRow };
 
 interface ContainerConfigPanelProps {
   composeAvailable: boolean;
@@ -135,7 +131,7 @@ export default function ContainerConfigPanel({
                 value={row.key}
                 onChange={(e) => onUpdateEnvRow(row.id, 'key', e.target.value)}
                 placeholder={dict.containersEnvKeyPlaceholder}
-                aria-label="Variable key"
+                aria-label={dict.containersEnvKeyPlaceholder}
                 disabled={!composeAvailable}
               />
               <input
@@ -144,7 +140,7 @@ export default function ContainerConfigPanel({
                 value={row.value}
                 onChange={(e) => onUpdateEnvRow(row.id, 'value', e.target.value)}
                 placeholder={dict.containersEnvValuePlaceholder}
-                aria-label="Variable value"
+                aria-label={dict.containersEnvValuePlaceholder}
                 disabled={!composeAvailable}
               />
               <div className="containers-env-table__actions">
@@ -161,7 +157,11 @@ export default function ContainerConfigPanel({
                   type="button"
                   className="btn btn-danger"
                   onClick={() => onRemoveEnvRow(row.id)}
-                  aria-label={row.key ? `Remove variable ${row.key}` : 'Remove variable'}
+                  aria-label={
+                    row.key
+                      ? fill(dict.containersEnvRemoveVarNamed, { key: row.key })
+                      : dict.containersEnvRemoveVar
+                  }
                   disabled={!composeAvailable}
                 >
                   {dict.containersActionRemove}

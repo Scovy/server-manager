@@ -1,4 +1,10 @@
-http://192.168.56.10 {
+:80 {
+    handle /api/containers/*/logs {
+        reverse_proxy backend:8000 {
+            flush_interval -1
+        }
+    }
+
     handle /api/* {
         reverse_proxy backend:8000
     }

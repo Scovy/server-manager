@@ -37,19 +37,6 @@ class MetricsBroadcaster:
         self._warmed_containers: list[ContainerStat] = []
         self._warmed_summary: ContainerSummary | None = None
         self._warmed_at: float | None = None
-        self._latest_snapshot: MetricsSnapshot | None = None
-        self._latest_at: float | None = None
-
-    @property
-    def latest_snapshot(self) -> MetricsSnapshot | None:
-        return self._latest_snapshot
-
-    def latest_fresh_snapshot(self, max_age_seconds: float = 5.0) -> MetricsSnapshot | None:
-        if self._latest_snapshot is None or self._latest_at is None:
-            return None
-        if (self._get_monotonic() - self._latest_at) <= max_age_seconds:
-            return self._latest_snapshot
-        return None
 
     async def warm_up(self) -> None:
         """Pre-fetch one container summary during lifespan startup."""
@@ -58,8 +45,6 @@ class MetricsBroadcaster:
             self._warmed_containers = snap.containers
             self._warmed_summary = snap.container_summary
             self._warmed_at = self._get_monotonic()
-            self._latest_snapshot = snap
-            self._latest_at = self._warmed_at
         except Exception as exc:
             logger.debug("Initial metrics warm-up failed: %s", exc)
 
@@ -94,8 +79,6 @@ class MetricsBroadcaster:
         self._warmed_containers = []
         self._warmed_summary = None
         self._warmed_at = None
-        self._latest_snapshot = None
-        self._latest_at = None
 
     def _publish(self, payload: str) -> None:
         for queue in list(self._subscribers):
@@ -121,8 +104,6 @@ class MetricsBroadcaster:
             initial = initial.model_copy(
                 update={"containers": last_containers, "container_summary": last_summary}
             )
-            self._latest_snapshot = initial
-            self._latest_at = self._get_monotonic()
             self._publish(initial.model_dump_json())
 
             while self._subscribers:
@@ -156,8 +137,6 @@ class MetricsBroadcaster:
                 snapshot = snapshot.model_copy(
                     update={"containers": last_containers, "container_summary": last_summary}
                 )
-                self._latest_snapshot = snapshot
-                self._latest_at = self._get_monotonic()
                 self._publish(snapshot.model_dump_json())
                 await asyncio.sleep(self._get_ws_interval())
         except asyncio.CancelledError:

@@ -23,6 +23,12 @@ EOF
 
 cat > caddy/generated_site.caddy <<'EOF'
 :80 {
+    handle /api/containers/*/logs {
+        reverse_proxy backend:8000 {
+            flush_interval -1
+        }
+    }
+
     handle /api/* {
         reverse_proxy backend:8000
     }

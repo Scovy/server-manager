@@ -104,7 +104,7 @@ function AppRoutes() {
 
   return (
     <BrowserRouter>
-      <Suspense fallback={<div className="ops-empty" role="status">Loading…</div>}>
+      <Suspense fallback={<div className="ops-empty" role="status">{dict.commonLoading}</div>}>
       {!initialized ? (
         <Routes>
           <Route

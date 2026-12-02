@@ -1,7 +1,5 @@
-import json
 import sqlite3
 from contextlib import closing
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 

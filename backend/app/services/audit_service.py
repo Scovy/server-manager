@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from fastapi import Request
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.audit_log import AuditLog
+from app.utils.time import utc_now_naive
 
 logger = logging.getLogger(__name__)
 AUDIT_RETENTION_DAYS = 90
@@ -52,6 +53,6 @@ async def record_audit_event(
 
 
 async def prune_old_audit_logs(db: AsyncSession, days: int = AUDIT_RETENTION_DAYS) -> int:
-    cutoff = datetime.utcnow() - timedelta(days=days)
+    cutoff = utc_now_naive() - timedelta(days=days)
     result = await db.execute(delete(AuditLog).where(AuditLog.timestamp < cutoff))
     return int(getattr(result, "rowcount", 0))

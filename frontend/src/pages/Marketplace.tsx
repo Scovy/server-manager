@@ -11,13 +11,17 @@ import {
   updateInstalledApp,
 } from '../api/marketplaceApi';
 import ConfirmDialog from '../components/ConfirmDialog';
-import { dockerStatusWord, fill } from '../i18n/dictionary';
+import CustomComposeSection from '../components/marketplace/CustomComposeSection';
+import InstalledAppsSection from '../components/marketplace/InstalledAppsSection';
+import TemplateDeployForm from '../components/marketplace/TemplateDeployForm';
+import { fill } from '../i18n/dictionary';
 import { useI18n } from '../i18n/LanguageProvider';
 import type {
   InstalledApp,
   MarketplaceDeployVolume,
   MarketplaceTemplate,
 } from '../types/marketplace';
+import { parseEnvMap, serializeEnvMap } from '../utils/env';
 import { resolveAppUrl } from '../utils/format';
 import './Marketplace.css';
 
@@ -93,34 +97,11 @@ export default function Marketplace() {
   );
   const hasFilters = debouncedSearch !== '' || category !== 'all';
 
-  function envMapToText(env: Record<string, string>): string {
-    return Object.entries(env)
-      .map(([key, value]) => `${key}=${value}`)
-      .join('\n');
-  }
-
-  function parseEnvText(text: string): Record<string, string> {
-    const result: Record<string, string> = {};
-    const lines = text.split(/\r?\n/);
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('#')) continue;
-      const index = trimmed.indexOf('=');
-      if (index <= 0) {
-        throw new Error(`Invalid env line: ${trimmed}`);
-      }
-      const key = trimmed.slice(0, index).trim();
-      const value = trimmed.slice(index + 1);
-      result[key] = value;
-    }
-    return result;
-  }
-
   function startDeploy(template: MarketplaceTemplate) {
     setDeployTemplateId(template.id);
     setDeployAppName(template.id);
     setDeployHostPort(String(template.default_port));
-    setDeployEnvText(envMapToText(template.default_env));
+    setDeployEnvText(serializeEnvMap(template.default_env));
     setDeployVolumesText('');
     setDeployMessage('');
     setDeploySuccessUrl('');
@@ -172,7 +153,7 @@ export default function Marketplace() {
     }
 
     try {
-      const env = parseEnvText(deployEnvText);
+      const env = parseEnvMap(deployEnvText);
       const volumes = parseVolumeText(deployVolumesText);
       setDeploying(true);
       const preflight = await preflightMarketplaceTemplate({
@@ -228,7 +209,7 @@ export default function Marketplace() {
     setDeployMessage('');
     setDeploySuccessUrl('');
     try {
-      const env = parseEnvText(customEnvText);
+      const env = parseEnvMap(customEnvText);
       const parsedPort = customPort.trim() ? Number(customPort.trim()) : null;
       if (parsedPort !== null && (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535)) {
         setCustomError('Host port must be an integer between 1 and 65535.');
@@ -320,73 +301,20 @@ export default function Marketplace() {
       </div>
 
       {customOpen ? (
-        <section className="ops-section">
-          <div className="ops-section__head">
-            <h2 className="ops-section__title">{dict.marketCustomTitle}</h2>
-          </div>
-          <div className="ops-section__body">
-            <form className="marketplace-deploy" onSubmit={(e) => void handleDeployCustom(e)}>
-              {customError ? (
-                <div className="ops-note ops-note--error" role="alert">
-                  {customError}
-                </div>
-              ) : null}
-              <label>
-                {dict.marketAppNameLabel}
-                <input
-                  className="input"
-                  value={customName}
-                  onChange={(e) => setCustomName(e.target.value)}
-                  placeholder="my-stack"
-                  required
-                />
-              </label>
-              <label>
-                {dict.marketCustomPortLabel}
-                <input
-                  className="input"
-                  type="number"
-                  min={1}
-                  max={65535}
-                  value={customPort}
-                  onChange={(e) => setCustomPort(e.target.value)}
-                  placeholder="8080"
-                />
-              </label>
-              <label>
-                {dict.marketCustomYamlLabel}
-                <textarea
-                  className="input marketplace-deploy__env"
-                  value={customYaml}
-                  onChange={(e) => setCustomYaml(e.target.value)}
-                  rows={8}
-                  required
-                />
-              </label>
-              <label>
-                {dict.marketEnvLabel}
-                <textarea
-                  className="input marketplace-deploy__env"
-                  value={customEnvText}
-                  onChange={(e) => setCustomEnvText(e.target.value)}
-                />
-              </label>
-              <div className="marketplace-deploy__actions">
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setCustomOpen(false)}
-                  disabled={customDeploying}
-                >
-                  {dict.commonCancel}
-                </button>
-                <button type="submit" className="btn btn-primary" disabled={customDeploying}>
-                  {customDeploying ? dict.marketDeploying : dict.marketCustomDeployBtn}
-                </button>
-              </div>
-            </form>
-          </div>
-        </section>
+        <CustomComposeSection
+          name={customName}
+          port={customPort}
+          yaml={customYaml}
+          envText={customEnvText}
+          deploying={customDeploying}
+          error={customError}
+          onNameChange={setCustomName}
+          onPortChange={setCustomPort}
+          onYamlChange={setCustomYaml}
+          onEnvTextChange={setCustomEnvText}
+          onCancel={() => setCustomOpen(false)}
+          onSubmit={(e) => void handleDeployCustom(e)}
+        />
       ) : null}
 
       {removeError ? (
@@ -415,78 +343,15 @@ export default function Marketplace() {
         </div>
       ) : null}
 
-      <section className="ops-section">
-        <div className="ops-section__head">
-          <h2 className="ops-section__title">{dict.marketInstalledTitle}</h2>
-        </div>
-        <div className="ops-section__body">
-          {installedError ? (
-            <div className="ops-note ops-note--error" role="alert">
-              {installedError instanceof Error ? installedError.message : dict.marketInstalledError}
-            </div>
-          ) : loadingInstalled ? (
-            <p className="ops-empty">{dict.marketLoadingInstalled}</p>
-          ) : installedApps.length === 0 ? (
-            <p className="ops-empty">{dict.marketNoInstalled}</p>
-          ) : (
-            <div className="marketplace-installed__list">
-              {installedApps.map((app) => {
-                const isOrphan = app.status === 'not-found';
-                const resolvedUrl = app.app_url ? resolveAppUrl(app.app_url) : '';
-                return (
-                  <div className="marketplace-installed__item" key={app.id}>
-                    <div className="marketplace-installed__info">
-                      <div className="marketplace-catalog__titlerow">
-                        <h3>{app.app_name}</h3>
-                        {isOrphan ? (
-                          <span className="badge badge-warning">{dict.marketOrphanWarning}</span>
-                        ) : null}
-                      </div>
-                      <p>
-                        {fill(dict.marketOnPort, {
-                          template: app.template_id,
-                          port: app.host_port,
-                          status: dockerStatusWord(dict, app.status),
-                        })}
-                      </p>
-                    </div>
-                    <div className="marketplace-installed__actions">
-                      {resolvedUrl && !isOrphan ? (
-                        <a
-                          className="btn btn-secondary"
-                          href={resolvedUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          {dict.commonOpenApp}
-                        </a>
-                      ) : null}
-                      {!isOrphan ? (
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          onClick={() => void handleUpdateInstalled(app.app_name)}
-                          disabled={updatingAppName === app.app_name || removingAppName === app.app_name}
-                        >
-                          {updatingAppName === app.app_name ? dict.marketUpdating : dict.marketUpdateBtn}
-                        </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        className="btn btn-danger"
-                        onClick={() => setPendingRemoveApp(app)}
-                        disabled={removingAppName === app.app_name}
-                      >
-                        {removingAppName === app.app_name ? dict.marketRemoving : dict.marketRemoveBtn}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </section>
+      <InstalledAppsSection
+        apps={installedApps}
+        loading={loadingInstalled}
+        error={installedError}
+        updatingAppName={updatingAppName}
+        removingAppName={removingAppName}
+        onUpdate={(name) => void handleUpdateInstalled(name)}
+        onRequestRemove={setPendingRemoveApp}
+      />
 
       <section className="ops-section">
         <div className="ops-section__head">
@@ -530,12 +395,9 @@ export default function Marketplace() {
                         href={template.homepage}
                         target="_blank"
                         rel="noreferrer"
+                        aria-label={fill(dict.marketDocsFor, { name: template.name })}
                       >
                         {dict.marketDocs}
-                        <span className="visually-hidden">
-                          {' '}
-                          {fill(dict.marketDocsFor, { name: template.name }).replace(/^Docs\s*/i, '')}
-                        </span>
                       </a>
                       <button
                         type="button"
@@ -548,83 +410,26 @@ export default function Marketplace() {
                     </div>
 
                     {deployTemplateId === template.id ? (
-                      <form
-                        className="marketplace-deploy"
+                      <TemplateDeployForm
+                        template={template}
+                        appName={deployAppName}
+                        hostPort={deployHostPort}
+                        envText={deployEnvText}
+                        volumesText={deployVolumesText}
+                        deploying={deploying}
+                        error={deployError}
+                        preflightErrors={preflightErrors}
+                        onAppNameChange={setDeployAppName}
+                        onHostPortChange={setDeployHostPort}
+                        onEnvTextChange={setDeployEnvText}
+                        onVolumesTextChange={setDeployVolumesText}
+                        onCancel={() => {
+                          setDeployTemplateId('');
+                          setDeployError('');
+                          setPreflightErrors([]);
+                        }}
                         onSubmit={(e) => void submitDeploy(e, template.id)}
-                      >
-                        <h4>{fill(dict.marketDeployModalTitle, { name: template.name })}</h4>
-                        {deployError ? (
-                          <div className="ops-note ops-note--error" role="alert">
-                            {deployError}
-                          </div>
-                        ) : null}
-                        {preflightErrors.length > 0 ? (
-                          <div className="ops-note ops-note--error" role="alert">
-                            {preflightErrors.join(' ')}
-                          </div>
-                        ) : null}
-                        <label>
-                          {dict.marketAppNameLabel}
-                          <input
-                            className="input"
-                            value={deployAppName}
-                            onChange={(e) => setDeployAppName(e.target.value)}
-                            placeholder="my-app"
-                          />
-                        </label>
-                        <label>
-                          {dict.marketHostPortLabel}
-                          <input
-                            className="input"
-                            type="number"
-                            value={deployHostPort}
-                            onChange={(e) => setDeployHostPort(e.target.value)}
-                            min={1}
-                            max={65535}
-                          />
-                          <span className="ops-section__hint">
-                            {fill(dict.marketContainerPortHint, { port: template.container_port })}
-                          </span>
-                        </label>
-                        <label>
-                          {dict.marketEnvLabel}
-                          <textarea
-                            className="input marketplace-deploy__env"
-                            value={deployEnvText}
-                            onChange={(e) => setDeployEnvText(e.target.value)}
-                          />
-                        </label>
-                        <label>
-                          {dict.marketVolumesLabel}
-                          <textarea
-                            className="input marketplace-deploy__env"
-                            value={deployVolumesText}
-                            onChange={(e) => setDeployVolumesText(e.target.value)}
-                            placeholder="gitea_data:/data"
-                          />
-                        </label>
-                        <div className="marketplace-deploy__actions">
-                          <button
-                            type="button"
-                            className="btn btn-secondary"
-                            onClick={() => {
-                              setDeployTemplateId('');
-                              setDeployError('');
-                              setPreflightErrors([]);
-                            }}
-                            disabled={deploying}
-                          >
-                            {dict.commonCancel}
-                          </button>
-                          <button
-                            type="submit"
-                            className="btn btn-primary"
-                            disabled={deploying}
-                          >
-                            {deploying ? dict.marketDeploying : dict.marketDeployNowBtn}
-                          </button>
-                        </div>
-                      </form>
+                      />
                     ) : null}
                   </article>
                 );

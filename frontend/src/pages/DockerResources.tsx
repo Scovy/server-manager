@@ -11,6 +11,10 @@ import {
   pruneImages,
 } from '../api/dockerResourcesApi';
 import ConfirmDialog from '../components/ConfirmDialog';
+import StorageDisksSection from '../components/storage/StorageDisksSection';
+import StorageImagesSection from '../components/storage/StorageImagesSection';
+import StorageNetworksSection from '../components/storage/StorageNetworksSection';
+import StorageVolumesSection from '../components/storage/StorageVolumesSection';
 import { fill } from '../i18n/dictionary';
 import { useI18n } from '../i18n/LanguageProvider';
 import type { DockerDisk, DockerImage, DockerNetwork, DockerVolume } from '../types/dockerResources';
@@ -83,12 +87,6 @@ export default function DockerResources() {
   useEffect(() => {
     void loadResources();
   }, [loadResources]);
-
-  function getVolumeOwner(volume: DockerVolume): string {
-    if (volume.used_by.length > 0) return volume.used_by.join(', ');
-    if (volume.app_hint) return volume.app_hint;
-    return /^[a-f0-9]{32,64}$/.test(volume.name) ? dict.storageAnonymousVol : '—';
-  }
 
   async function onCreateVolume(event: FormEvent) {
     event.preventDefault();
@@ -206,267 +204,34 @@ export default function DockerResources() {
         </div>
       ) : null}
 
-      <section className="ops-section">
-        <div className="ops-section__head">
-          <h2 className="ops-section__title">{dict.storageVolumesTitle}</h2>
-        </div>
-        <div className="ops-section__body">
-          <form className="docker-resource-create" onSubmit={(e) => void onCreateVolume(e)}>
-            <input
-              className="input"
-              value={newVolumeName}
-              onChange={(e) => setNewVolumeName(e.target.value)}
-              placeholder={dict.storageVolumeNamePlaceholder}
-              disabled={creating}
-            />
-            <button type="submit" className="btn btn-primary" disabled={creating || !newVolumeName.trim()}>
-              {creating ? dict.storageCreatingVolume : dict.storageCreateVolume}
-            </button>
-          </form>
-          <div className="ops-scroll" role="region" aria-label={dict.storageVolumesTableAria} tabIndex={0}>
-            <table className="ops-table docker-resource-table">
-              <thead>
-                <tr>
-                  <th scope="col">{dict.storageColName}</th>
-                  <th scope="col">{dict.storageColUsedBy}</th>
-                  <th scope="col">{dict.storageColDriver}</th>
-                  <th scope="col">{dict.storageColRefs}</th>
-                  <th scope="col">{dict.storageColSize}</th>
-                  <th scope="col">{dict.storageColMountpoint}</th>
-                  <th scope="col">{dict.storageColActions}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {volumes.map((volume) => {
-                  const busy = deletingKey === `vol:${volume.name}`;
-                  return (
-                    <tr key={volume.name}>
-                      <td>
-                        <span
-                          className="docker-resource-table__truncate docker-resource-table__truncate--name"
-                          title={volume.name}
-                        >
-                          {volume.name}
-                        </span>
-                      </td>
-                      <td>
-                        <span
-                          className="docker-resource-table__truncate docker-resource-table__truncate--owner"
-                          title={getVolumeOwner(volume)}
-                        >
-                          {getVolumeOwner(volume)}
-                        </span>
-                      </td>
-                      <td>{volume.driver}</td>
-                      <td>{volume.ref_count}</td>
-                      <td>{formatBytes(volume.size_bytes, locale)}</td>
-                      <td>
-                        {volume.mountpoint ? (
-                          <span
-                            className="docker-resource-table__truncate docker-resource-table__truncate--mountpoint"
-                            title={volume.mountpoint}
-                          >
-                            {volume.mountpoint}
-                          </span>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className={`btn ${volume.in_use ? 'btn-secondary' : 'btn-danger'}`}
-                          onClick={() => setPendingDelete({ kind: 'volume', name: volume.name })}
-                          disabled={volume.in_use || busy}
-                          title={volume.in_use ? dict.storageInUse : dict.commonDelete}
-                        >
-                          {volume.in_use ? dict.storageInUse : dict.commonDelete}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          {loading && volumes.length === 0 ? <p className="ops-empty">{dict.storageLoadingVolumes}</p> : null}
-          {!loading && volumes.length === 0 ? <p className="ops-empty">{dict.storageNoVolumes}</p> : null}
-        </div>
-      </section>
+      <StorageVolumesSection
+        volumes={volumes}
+        loading={loading}
+        creating={creating}
+        newVolumeName={newVolumeName}
+        deletingKey={deletingKey}
+        onVolumeNameChange={setNewVolumeName}
+        onCreateVolume={(e) => void onCreateVolume(e)}
+        onRequestDelete={(name) => setPendingDelete({ kind: 'volume', name })}
+      />
 
-      <section className="ops-section">
-        <div className="ops-section__head">
-          <h2 className="ops-section__title">{dict.storageDisksTitle}</h2>
-        </div>
-        <div className="ops-section__body">
-          <div className="ops-scroll" role="region" aria-label={dict.storageDisksTableAria} tabIndex={0}>
-            <table className="ops-table docker-resource-table">
-              <thead>
-                <tr>
-                  <th scope="col">{dict.storageColMountpoint}</th>
-                  <th scope="col">{dict.storageColDevice}</th>
-                  <th scope="col">{dict.storageColFs}</th>
-                  <th scope="col">{dict.storageColUsed}</th>
-                  <th scope="col">{dict.storageColTotal}</th>
-                  <th scope="col">{dict.storageColFree}</th>
-                  <th scope="col">{dict.storageColUsage}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {disks.map((disk) => (
-                  <tr key={`${disk.device}-${disk.mountpoint}`}>
-                    <td>
-                      <span
-                        className="docker-resource-table__truncate docker-resource-table__truncate--mountpoint"
-                        title={disk.mountpoint}
-                      >
-                        {disk.mountpoint}
-                      </span>
-                    </td>
-                    <td>
-                      {disk.device ? (
-                        <span
-                          className="docker-resource-table__truncate docker-resource-table__truncate--device"
-                          title={disk.device}
-                        >
-                          {disk.device}
-                        </span>
-                      ) : (
-                        '—'
-                      )}
-                    </td>
-                    <td>{disk.fstype || '—'}</td>
-                    <td>{formatBytes(disk.used_bytes, locale)}</td>
-                    <td>{formatBytes(disk.total_bytes, locale)}</td>
-                    <td>{formatBytes(disk.free_bytes, locale)}</td>
-                    <td>{disk.percent.toFixed(1)}%</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {loading && disks.length === 0 ? <p className="ops-empty">{dict.storageLoadingDisks}</p> : null}
-          {!loading && disks.length === 0 ? <p className="ops-empty">{dict.storageNoDisks}</p> : null}
-        </div>
-      </section>
+      <StorageDisksSection disks={disks} loading={loading} />
 
-      <section className="ops-section">
-        <div className="ops-section__head">
-          <h2 className="ops-section__title">{dict.storageNetworksTitle}</h2>
-        </div>
-        <div className="ops-section__body">
-          <div className="ops-scroll" role="region" aria-label={dict.storageNetworksTableAria} tabIndex={0}>
-            <table className="ops-table docker-resource-table">
-              <thead>
-                <tr>
-                  <th scope="col">{dict.storageColName}</th>
-                  <th scope="col">{dict.storageColDriver}</th>
-                  <th scope="col">{dict.storageColContainers}</th>
-                  <th scope="col">{dict.storageColActions}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {networks.map((network) => {
-                  const locked = network.protected || network.containers > 0;
-                  const busy = deletingKey === `net:${network.id}`;
-                  return (
-                    <tr key={network.id}>
-                      <td>{network.name}</td>
-                      <td>{network.driver}</td>
-                      <td>{network.containers}</td>
-                      <td>
-                        <button
-                          type="button"
-                          className={`btn ${locked ? 'btn-secondary' : 'btn-danger'}`}
-                          onClick={() =>
-                            setPendingDelete({ kind: 'network', id: network.id, name: network.name })
-                          }
-                          disabled={locked || busy}
-                          title={
-                            network.protected
-                              ? dict.storageProtected
-                              : network.containers > 0
-                                ? dict.storageInUse
-                                : dict.commonDelete
-                          }
-                        >
-                          {network.protected
-                            ? dict.storageProtected
-                            : network.containers > 0
-                              ? dict.storageInUse
-                              : dict.commonDelete}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          {loading && networks.length === 0 ? <p className="ops-empty">{dict.storageLoadingNetworks}</p> : null}
-          {!loading && networks.length === 0 ? <p className="ops-empty">{dict.storageNoNetworks}</p> : null}
-        </div>
-      </section>
+      <StorageNetworksSection
+        networks={networks}
+        loading={loading}
+        deletingKey={deletingKey}
+        onRequestDelete={(id, name) => setPendingDelete({ kind: 'network', id, name })}
+      />
 
-      <section className="ops-section">
-        <div className="ops-section__head">
-          <h2 className="ops-section__title">{dict.storageImagesTitle}</h2>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => void handlePruneImages()}
-            disabled={pruning || loading}
-          >
-            {pruning ? dict.storagePruningImages : dict.storagePruneImages}
-          </button>
-        </div>
-        <div className="ops-section__body">
-          <div className="ops-scroll" role="region" aria-label={dict.storageImagesTableAria} tabIndex={0}>
-            <table className="ops-table docker-resource-table">
-              <thead>
-                <tr>
-                  <th scope="col">{dict.storageColTag}</th>
-                  <th scope="col">{dict.storageColId}</th>
-                  <th scope="col">{dict.storageColSize}</th>
-                  <th scope="col">{dict.storageColActions}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {images.map((image) => {
-                  const label = image.tags[0] || `<none> (${image.id})`;
-                  const busy = deletingKey === `img:${image.id}`;
-                  return (
-                    <tr key={image.full_id || image.id}>
-                      <td>
-                        <span
-                          className="docker-resource-table__truncate docker-resource-table__truncate--name"
-                          title={image.tags.join(', ') || image.id}
-                        >
-                          {label}
-                        </span>
-                      </td>
-                      <td>{image.id}</td>
-                      <td>{formatBytes(image.size_bytes, locale)}</td>
-                      <td>
-                        <button
-                          type="button"
-                          className={`btn ${image.in_use ? 'btn-secondary' : 'btn-danger'}`}
-                          disabled={image.in_use || busy}
-                          onClick={() => setPendingDelete({ kind: 'image', id: image.id, name: label })}
-                        >
-                          {image.in_use ? dict.storageInUse : dict.commonDelete}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          {loading && images.length === 0 ? <p className="ops-empty">{dict.storageLoadingImages}</p> : null}
-          {!loading && images.length === 0 ? <p className="ops-empty">{dict.storageNoImages}</p> : null}
-        </div>
-      </section>
+      <StorageImagesSection
+        images={images}
+        loading={loading}
+        pruning={pruning}
+        deletingKey={deletingKey}
+        onPrune={() => void handlePruneImages()}
+        onRequestDelete={(id, name) => setPendingDelete({ kind: 'image', id, name })}
+      />
 
       <ConfirmDialog
         open={pendingDelete !== null}

@@ -6,24 +6,12 @@
  * from the shared tokens. */
 
 .dashboard {
-  --dash-petrol: #12343d;
-  --dash-teal: #006961;
-  --dash-marine: #3568a2;
-
   display: flex;
   flex-direction: column;
   gap: var(--space-lg);
   max-width: 1400px;
   margin: 0 auto;
   min-width: 0;
-}
-
-/* Dark scheme: instrument series lift for the night sheet, and the page
- * title trades petrol ink for ivory. */
-:root[data-theme='dark'] .dashboard {
-  --dash-petrol: #dce8eb;
-  --dash-teal: #4fc0b4;
-  --dash-marine: #85b3e3;
 }
 
 /* ── Header ──────────────────────────────────────────────────────────── */

@@ -17,7 +17,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { en, pl } from '../i18n/dictionary';
-import { LanguageProvider, EnUntilTranslated } from '../i18n/LanguageProvider';
+import { LanguageProvider } from '../i18n/LanguageProvider';
 import type { ContainerStat, MetricsSnapshot } from '../types/metrics';
 
 const wsState = {
@@ -428,29 +428,5 @@ describe('untranslated content under a Polish page', () => {
     renderShell('/dashboard');
     expect(document.querySelector('.content__inner')).not.toHaveAttribute('lang');
     expect(screen.getByText('Przegląd systemu')).toBeInTheDocument();
-  });
-
-  it('public EN content carries lang=en via EnUntilTranslated', () => {
-    window.localStorage.setItem('homelab.lang', 'pl');
-    render(
-      <LanguageProvider>
-        <EnUntilTranslated>
-          <p>Public sign-in copy</p>
-        </EnUntilTranslated>
-      </LanguageProvider>,
-    );
-    expect(screen.getByText('Public sign-in copy').closest('div')).toHaveAttribute('lang', 'en');
-
-    cleanup();
-    window.localStorage.removeItem('homelab.lang');
-    render(
-      <LanguageProvider>
-        <EnUntilTranslated>
-          <p>Under English this wrapper adds nothing</p>
-        </EnUntilTranslated>
-      </LanguageProvider>,
-    );
-    const wrapper = screen.getByText('Under English this wrapper adds nothing').closest('div');
-    expect(wrapper).not.toHaveAttribute('lang');
   });
 });

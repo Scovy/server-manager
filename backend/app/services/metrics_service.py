@@ -9,9 +9,8 @@ All Docker operations are wrapped in try/except so the service degrades
 gracefully when Docker Engine is unavailable.
 """
 
-from concurrent.futures import ThreadPoolExecutor
-import functools
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any
 
@@ -98,6 +97,7 @@ class MetricsSnapshot(BaseModel):
     ram_percent: float
     ram_used_mb: int
     ram_total_mb: int
+    ram_cached_mb: int = 0
     disk_percent: float
     disk_used_gb: float
     disk_total_gb: float
@@ -110,28 +110,19 @@ class MetricsSnapshot(BaseModel):
     container_summary: ContainerSummary | None = None
 
 
-def _calc_container_cpu(stats: dict[str, Any]) -> float:
-    """Calculate container CPU percentage from Docker stats response.
-
-    Docker stats provides cumulative CPU ticks; we compute the delta
-    between this and the previous sample to get a real-time percentage.
-
-    Args:
-        stats: Raw stats dict from docker SDK container.stats(stream=False).
-
-    Returns:
-        CPU usage as a float percentage (can exceed 100% on multi-core hosts).
-    """
+def calc_container_cpu(stats: dict[str, Any]) -> float:
+    """Calculate container CPU percentage from Docker stats response."""
     try:
-        cpu_delta = (
+        cpu_delta = float(
             stats["cpu_stats"]["cpu_usage"]["total_usage"]
             - stats["precpu_stats"]["cpu_usage"]["total_usage"]
         )
-        system_delta = (
+        system_delta = float(
             stats["cpu_stats"]["system_cpu_usage"] - stats["precpu_stats"]["system_cpu_usage"]
         )
-        num_cpus = stats["cpu_stats"].get("online_cpus") or len(
-            stats["cpu_stats"]["cpu_usage"].get("percpu_usage", [1])
+        num_cpus = float(
+            stats["cpu_stats"].get("online_cpus")
+            or len(stats["cpu_stats"]["cpu_usage"].get("percpu_usage", [1]))
         )
         if system_delta > 0 and cpu_delta >= 0:
             return float(round((cpu_delta / system_delta) * num_cpus * 100.0, 2))
@@ -140,7 +131,12 @@ def _calc_container_cpu(stats: dict[str, Any]) -> float:
     return 0.0
 
 
-@functools.lru_cache(maxsize=None)
+_calc_container_cpu = calc_container_cpu
+
+
+_DISK_SOURCE_CACHE: dict[str, str] = {}
+
+
 def _disk_source(path: str = "/") -> str | None:
     """Device backing ``path`` as seen from this backend process.
 
@@ -149,9 +145,12 @@ def _disk_source(path: str = "/") -> str | None:
     the host's root disk. This label lets the dashboard say which filesystem
     the numbers describe. No mounts are read or changed beyond this lookup.
 
-    Mount layout is static, so each path is resolved once per process and
-    cached — the scan must not repeat on every ~0.8 s WS tick.
+    Mount layout is static, so non-empty results are cached per path while
+    transient failures (returning ``None``) are retried on the next tick.
     """
+    cached = _DISK_SOURCE_CACHE.get(path)
+    if cached is not None:
+        return cached
     try:
         parts = psutil.disk_partitions(all=True)
     except Exception:  # different platforms expose different mounts
@@ -165,7 +164,12 @@ def _disk_source(path: str = "/") -> str | None:
             continue
         if len(mountpoint) > best_len:
             best_device, best_len = part.device, len(mountpoint)
+    if best_device is not None:
+        _DISK_SOURCE_CACHE[path] = best_device
     return best_device
+
+
+_disk_source.cache_clear = _DISK_SOURCE_CACHE.clear  # type: ignore[attr-defined]
 
 
 def _listed_state(attrs: Any) -> str:
@@ -230,8 +234,12 @@ class MetricsService:
 
         mem = psutil.virtual_memory()
         ram_percent = mem.percent
-        ram_used_mb = mem.used // (1024 * 1024)
+        # Align used RAM with mem.percent and Linux `free` (`total - available`)
+        # so used/total matches the displayed percentage consistently.
+        ram_used_mb = max(mem.total - mem.available, 0) // (1024 * 1024)
         ram_total_mb = mem.total // (1024 * 1024)
+        cached_bytes = int(getattr(mem, "cached", 0) or 0) + int(getattr(mem, "buffers", 0) or 0)
+        ram_cached_mb = max(cached_bytes, 0) // (1024 * 1024)
 
         disk = psutil.disk_usage("/")
         disk_percent = disk.percent
@@ -346,6 +354,7 @@ class MetricsService:
             ram_percent=ram_percent,
             ram_used_mb=ram_used_mb,
             ram_total_mb=ram_total_mb,
+            ram_cached_mb=ram_cached_mb,
             disk_percent=disk_percent,
             disk_used_gb=disk_used_gb,
             disk_total_gb=disk_total_gb,

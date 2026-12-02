@@ -39,10 +39,12 @@ export interface ContainerStat {
 export interface MetricsSnapshot {
   cpu_percent: number;
   ram_percent: number;
-  /** RAM used in megabytes. */
+  /** RAM used in megabytes (total - available). */
   ram_used_mb: number;
   /** Total RAM in megabytes. */
   ram_total_mb: number;
+  /** Reclaimable Linux page cache + buffers in megabytes (0 on platforms without it). */
+  ram_cached_mb?: number;
   disk_percent: number;
   /** Disk space used in gigabytes. */
   disk_used_gb: number;

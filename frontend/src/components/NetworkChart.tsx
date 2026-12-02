@@ -10,8 +10,16 @@ import {
   YAxis,
 } from 'recharts';
 import { formatRate, rateUnit } from '../metrics/metricsSeries';
+import type { MetricsRange } from '../types/metrics';
 import { useI18n } from '../i18n/LanguageProvider';
 import { fill } from '../i18n/dictionary';
+import {
+  CHART_TOOLTIP_CONTENT_STYLE,
+  CHART_TOOLTIP_ITEM_STYLE,
+  CHART_TOOLTIP_LABEL_STYLE,
+  formatChartAxisTick,
+  formatChartTooltipLabel,
+} from './charts/chartUtils';
 import './MetricChart.css';
 
 interface NetworkChartProps {
@@ -25,6 +33,10 @@ interface NetworkChartProps {
   xDomain: [number, number];
   /** X tick positions in epoch ms. */
   ticks: number[];
+  /** Selected time range window (defaults to '1h'). */
+  range?: MetricsRange;
+  /** Optional override for the range subtitle shown in the chart header. */
+  rangeLabel?: string;
 }
 
 function NetworkChart({
@@ -34,14 +46,11 @@ function NetworkChart({
   currentTx,
   xDomain,
   ticks,
+  range = '1h',
+  rangeLabel,
 }: NetworkChartProps) {
   const { dict, locale, formatNumber } = useI18n();
-  const formatMinute = (ts: number) =>
-    new Date(ts).toLocaleTimeString(locale, {
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    });
+  const formatTick = (ts: number) => formatChartAxisTick(ts, locale, range);
   const rx = currentRx === null ? '—' : formatRate(currentRx, formatNumber);
   const tx = currentTx === null ? '—' : formatRate(currentTx, formatNumber);
   // aria states null rates as unavailable; the visible '—' is display-only
@@ -74,7 +83,7 @@ function NetworkChart({
             <span aria-hidden="true">↓ {rx}</span>
             <span aria-hidden="true">↑ {tx}</span>
           </span>
-          <span className="metric-chart__range">{dict.chartRange}</span>
+          <span className="metric-chart__range">{rangeLabel ?? dict.chartRange}</span>
         </div>
       </header>
       <div className="metric-chart__container">
@@ -86,7 +95,7 @@ function NetworkChart({
               type="number"
               domain={xDomain}
               ticks={ticks}
-              tickFormatter={formatMinute}
+              tickFormatter={formatTick}
               // Fixed window: overflow skews/clock drift clip instead of expanding the domain
               allowDataOverflow
               stroke="var(--color-text-muted)"
@@ -105,20 +114,14 @@ function NetworkChart({
               tickFormatter={axisTick}
             />
             <Tooltip
-              contentStyle={{
-                backgroundColor: 'var(--color-bg-card)',
-                borderColor: 'var(--color-border)',
-                borderRadius: 'var(--radius-md)',
-                color: 'var(--color-text-primary)',
-                boxShadow: 'var(--shadow-md)',
-              }}
-              itemStyle={{ color: 'var(--color-text-primary)', fontWeight: 600 }}
+              contentStyle={CHART_TOOLTIP_CONTENT_STYLE}
+              itemStyle={CHART_TOOLTIP_ITEM_STYLE}
               formatter={(value: unknown, name) => [
                 formatRate(Number(value) || 0, formatNumber),
                 String(name ?? ''),
               ]}
-              labelFormatter={(ts: unknown) => new Date(Number(ts)).toLocaleTimeString(locale)}
-              labelStyle={{ color: 'var(--color-text-muted)', marginBottom: '4px' }}
+              labelFormatter={(ts: unknown) => formatChartTooltipLabel(Number(ts), locale, range)}
+              labelStyle={CHART_TOOLTIP_LABEL_STYLE}
             />
             <Legend
               verticalAlign="top"

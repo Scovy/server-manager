@@ -25,8 +25,6 @@ import { parseMetricsTimestamp, trimToHour } from '../metrics/metricsSeries';
 import type { ChartPoint } from '../metrics/metricsSeries';
 import type { MetricsSnapshot, WSStatus } from '../types/metrics';
 
-export type { ChartPoint };
-
 interface UseMetricsWSResult {
   /** Latest metrics snapshot, or null if not yet received. */
   current: MetricsSnapshot | null;
