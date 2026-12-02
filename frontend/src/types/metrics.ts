@@ -103,7 +103,11 @@ export interface AlertConfig {
   disk_threshold: number;
   /** Discord or generic webhook URL. Empty string = alerts disabled. */
   webhook_url: string;
+  /** Send webhook alert when containers crash, restart, or become unhealthy. */
+  container_alerts_enabled?: boolean;
 }
+
+export type MetricsRange = '1h' | '24h' | '7d';
 
 /** WebSocket connection status exposed by useMetricsWS. */
 export type WSStatus = 'connecting' | 'connected' | 'reconnecting' | 'error';

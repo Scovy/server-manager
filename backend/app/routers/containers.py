@@ -375,6 +375,20 @@ def apply_compose_changes(container_id: str) -> dict[str, str]:
         service.close()
 
 
+@router.post("/{container_id}/update")
+def update_compose_stack(container_id: str) -> dict[str, str]:
+    """Pull latest container images and recreate compose services."""
+    service = _open_docker_service()
+    try:
+        return service.update_compose_stack(container_id)
+    except ValueError as exc:
+        _handle_service_error(exc)
+    except DockerException as exc:
+        raise HTTPException(status_code=503, detail=f"Docker unavailable: {exc}") from exc
+    finally:
+        service.close()
+
+
 @router.get("/{container_id}/env")
 def get_env(
     container_id: str,

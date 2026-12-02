@@ -13,30 +13,46 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 vi.mock('../api/dockerResourcesApi', () => ({
   createVolume: vi.fn(),
-  fetchDisks: vi.fn(),
+  deleteImage: vi.fn(),
   deleteNetwork: vi.fn(),
   deleteVolume: vi.fn(),
+  fetchDisks: vi.fn(),
+  fetchImages: vi.fn().mockResolvedValue([]),
   fetchNetworks: vi.fn(),
   fetchVolumes: vi.fn(),
+  pruneImages: vi.fn(),
 }));
 vi.mock('../api/backupApi', () => ({
   downloadBackup: vi.fn(),
   exportConfigBackup: vi.fn(),
   exportFullBackup: vi.fn(),
   fetchBackups: vi.fn(),
+  fetchBackupSchedule: vi.fn().mockResolvedValue({
+    enabled: false,
+    mode: 'config',
+    frequency: 'daily',
+    day_of_week: 'sun',
+    hour_utc: 3,
+    retention_count: 7,
+    last_run_at: null,
+    last_status: null,
+  }),
   importConfigBackup: vi.fn(),
   removeBackup: vi.fn(),
+  updateBackupSchedule: vi.fn(),
 }));
 vi.mock('../api/domainsApi', () => ({
   fetchDomainsOverview: vi.fn(),
   syncDomainRoutes: vi.fn(),
 }));
 vi.mock('../api/marketplaceApi', () => ({
+  deployCustomCompose: vi.fn(),
   deployMarketplaceTemplate: vi.fn(),
   fetchInstalledApps: vi.fn(),
   fetchMarketplaceTemplates: vi.fn(),
   preflightMarketplaceTemplate: vi.fn(),
   removeInstalledApp: vi.fn(),
+  updateInstalledApp: vi.fn(),
 }));
 
 import { fetchDisks, fetchNetworks, fetchVolumes } from '../api/dockerResourcesApi';

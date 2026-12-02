@@ -240,3 +240,9 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.dashboard__range-bar {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+}

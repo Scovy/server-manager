@@ -13,21 +13,24 @@ import json
 import logging
 import socket
 import time
-from datetime import datetime, timezone
-from typing import Any
+from datetime import datetime, timedelta, timezone
+from typing import Any, Literal
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import get_db
-from app.dependencies.auth import WS_PROTOCOL
+from app.dependencies.auth import WS_PROTOCOL, require_admin_user
 from app.models.metrics_history import MetricsHistory
 from app.models.setting import Setting
+from app.models.user import User
 from app.services.alerts import ALERT_CONFIG_KEY, load_alert_config
+from app.services.audit_service import record_audit_event
 from app.services.metrics_broadcaster import MetricsBroadcaster
 from app.services.metrics_service import (
     metrics_service,
@@ -96,42 +99,81 @@ def _iso_utc_z(value: datetime) -> str:
     return value.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+_RANGE_DELTAS: dict[str, timedelta] = {
+    "1h": timedelta(hours=1),
+    "24h": timedelta(hours=24),
+    "7d": timedelta(days=7),
+}
+
+
+def _downsample_history_rows(
+    rows: list[MetricsHistory], max_points: int
+) -> list[dict[str, Any]]:
+    """Aggregate oldest-first rows into at most ``max_points`` peak buckets."""
+    if not rows:
+        return []
+    if len(rows) <= max_points:
+        return [
+            {
+                "id": row.id,
+                "timestamp": _iso_utc_z(row.timestamp),
+                "cpu_percent": row.cpu_percent,
+                "ram_percent": row.ram_percent,
+                "ram_used_mb": row.ram_used_mb,
+                "disk_percent": row.disk_percent,
+                "net_bytes_sent": row.net_bytes_sent,
+                "net_bytes_recv": row.net_bytes_recv,
+            }
+            for row in rows
+        ]
+
+    bucket_size = len(rows) / max_points
+    out: list[dict[str, Any]] = []
+    for idx in range(max_points):
+        start = int(idx * bucket_size)
+        end = int((idx + 1) * bucket_size)
+        chunk = rows[start:max(end, start + 1)]
+        if not chunk:
+            continue
+        last = chunk[-1]
+        out.append(
+            {
+                "id": last.id,
+                "timestamp": _iso_utc_z(last.timestamp),
+                "cpu_percent": max(r.cpu_percent for r in chunk),
+                "ram_percent": max(r.ram_percent for r in chunk),
+                "ram_used_mb": max(r.ram_used_mb for r in chunk),
+                "disk_percent": max(r.disk_percent for r in chunk),
+                "net_bytes_sent": last.net_bytes_sent,
+                "net_bytes_recv": last.net_bytes_recv,
+            }
+        )
+    return out
+
+
 @router.get("/api/metrics/history")
 async def get_metrics_history(
     db: AsyncSession = Depends(get_db),
     from_ts: datetime | None = Query(None, alias="from", description="Start time (ISO 8601)"),
     to_ts: datetime | None = Query(None, alias="to", description="End time (ISO 8601)"),
+    range_window: Literal["1h", "24h", "7d"] | None = Query(
+        None, alias="range", description="Convenience time range with server-side downsampling"
+    ),
+    max_points: int = Query(120, ge=30, le=500, description="Max points when range is set"),
     limit: int = Query(500, ge=1, le=2000, description="Maximum number of rows to return"),
 ) -> list[dict[str, Any]]:
-    """Return the latest stored metrics history rows, optionally filtered by time range.
+    """Return stored metrics history rows, optionally downsampled for 24h / 7d windows."""
+    if range_window is not None:
+        cutoff = datetime.utcnow() - _RANGE_DELTAS[range_window]
+        stmt = (
+            select(MetricsHistory)
+            .where(MetricsHistory.timestamp >= cutoff)
+            .order_by(MetricsHistory.timestamp.asc(), MetricsHistory.id.asc())
+        )
+        result = await db.execute(stmt)
+        rows = list(result.scalars().all())
+        return _downsample_history_rows(rows, max_points)
 
-    Rows are sampled from the ``metrics_history`` table, which is populated
-    every 60 seconds by the background scheduler. The newest ``limit`` rows
-    (within the range) are selected first, then returned oldest-first.
-
-    Args:
-        db: Async database session.
-        from_ts: Optional start of time range (may carry a UTC offset).
-        to_ts: Optional end of time range (may carry a UTC offset).
-        limit: Maximum rows to return (default 500, max 2000).
-
-    Returns:
-        List of metric snapshot dictionaries, ordered oldest-first, timestamps
-        as ISO 8601 UTC with a ``Z`` suffix.
-
-    Example response item::
-
-        {
-          "id": 42,
-          "timestamp": "2024-11-15T03:00:00Z",
-          "cpu_percent": 14.2,
-          "ram_percent": 52.1,
-          "ram_used_mb": 8421,
-          "disk_percent": 55.0,
-          "net_bytes_sent": 123456789,
-          "net_bytes_recv": 987654321
-        }
-    """
     # Descending order + limit selects the *latest* N in the range;
     # id desc breaks ties for identical timestamps (same-second inserts).
     stmt = select(MetricsHistory).order_by(
@@ -198,6 +240,11 @@ class AlertConfigUpdatePayload(BaseModel):
     ram_threshold: float | None = Field(default=None)
     disk_threshold: float | None = Field(default=None)
     webhook_url: str | None = Field(default=None, max_length=2048)
+    container_alerts_enabled: bool | None = Field(default=None)
+
+
+class TestWebhookPayload(BaseModel):
+    webhook_url: str | None = Field(default=None, max_length=2048)
 
 
 def _validate_webhook_url(raw_url: str) -> str:
@@ -250,7 +297,9 @@ def _validate_webhook_url(raw_url: str) -> str:
 @router.put("/api/metrics/alerts")
 async def update_alert_config(
     config: AlertConfigUpdatePayload,
+    request: Request,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_admin_user),
 ) -> dict[str, Any]:
     """Update alert threshold configuration with strict schema and SSRF validation."""
     current = await load_alert_config(db)
@@ -278,6 +327,42 @@ async def update_alert_config(
     else:
         db.add(Setting(key=ALERT_CONFIG_KEY, value=serialized))
 
+    await record_audit_event(
+        db,
+        action="alerts.update",
+        target=f"cpu={current['cpu_threshold']}% ram={current['ram_threshold']}% disk={current['disk_threshold']}%",
+        user_id=current_user.id,
+        request=request,
+        success=True,
+    )
     await db.commit()
     logger.info("Alert configuration updated")
     return current
+
+
+@router.post("/api/metrics/alerts/test")
+async def test_alert_webhook(
+    payload: TestWebhookPayload | None = None,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    """Send a test notification to the configured or supplied webhook URL."""
+    stored = await load_alert_config(db)
+    raw_url = (payload.webhook_url if payload and payload.webhook_url is not None else stored.get("webhook_url")) or ""
+    url = await asyncio.to_thread(_validate_webhook_url, str(raw_url))
+    if not url:
+        raise HTTPException(status_code=400, detail="Webhook URL is required to send a test alert.")
+
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            response = await client.post(
+                url,
+                json={"content": "**Homelab Dashboard — Test Alert**\nWebhook delivery is working."},
+            )
+            response.raise_for_status()
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Webhook test failed: {exc}",
+        ) from exc
+
+    return {"status": "ok", "message": "Test webhook delivered successfully."}

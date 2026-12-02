@@ -94,3 +94,12 @@ export async function applyContainerChanges(containerId: string): Promise<string
   );
   return payload.output;
 }
+
+export async function updateContainerStack(containerId: string): Promise<string> {
+  const payload = await requestJson<{ status: string; output: string }>(
+    `${BASE}/${containerId}/update`,
+    { method: 'POST' },
+    'Failed to update container stack',
+  );
+  return payload.output;
+}

@@ -76,3 +76,28 @@ export async function removeInstalledApp(
     'Failed to remove installed app',
   );
 }
+
+export async function updateInstalledApp(appName: string): Promise<{ status: string; output: string }> {
+  return requestJson<{ status: string; output: string }>(
+    `${BASE}/installed/${encodeURIComponent(appName)}/update`,
+    { method: 'POST' },
+    'Failed to update installed app',
+  );
+}
+
+export async function deployCustomCompose(payload: {
+  app_name: string;
+  compose_yaml: string;
+  env: Record<string, string>;
+  host_port?: number | null;
+}): Promise<MarketplaceDeployResult> {
+  return requestJson<MarketplaceDeployResult>(
+    `${BASE}/custom`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    'Failed to deploy custom stack',
+  );
+}

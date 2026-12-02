@@ -1,6 +1,6 @@
 import { authenticatedFetch } from './authApi';
 import { parseErrorResponse, requestJson } from './client';
-import type { BackupItem, BackupRestoreResult } from '../types/backup';
+import type { BackupItem, BackupRestoreResult, BackupSchedule } from '../types/backup';
 
 const BASE = '/api/backup';
 
@@ -65,5 +65,27 @@ export async function importConfigBackup(file: File): Promise<BackupRestoreResul
       body: file,
     },
     'Failed to restore backup',
+  );
+}
+
+export async function fetchBackupSchedule(): Promise<BackupSchedule> {
+  return requestJson<BackupSchedule>(
+    `${BASE}/schedule`,
+    undefined,
+    'Failed to load backup schedule',
+  );
+}
+
+export async function updateBackupSchedule(
+  payload: Omit<BackupSchedule, 'last_run_at' | 'last_status'>,
+): Promise<BackupSchedule> {
+  return requestJson<BackupSchedule>(
+    `${BASE}/schedule`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    'Failed to update backup schedule',
   );
 }

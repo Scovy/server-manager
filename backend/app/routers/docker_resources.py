@@ -108,3 +108,41 @@ def remove_network(network_id: str) -> dict[str, str]:
         raise HTTPException(status_code=503, detail=f"Docker unavailable: {exc}") from exc
     finally:
         service.close()
+
+
+@router.get("/images")
+def list_images() -> list[dict[str, object]]:
+    service = _open_docker_service()
+    try:
+        return service.list_images()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Docker unavailable: {exc}") from exc
+    finally:
+        service.close()
+
+
+@router.delete("/images/{image_id}")
+def remove_image(image_id: str, force: bool = False) -> dict[str, str]:
+    service = _open_docker_service()
+    try:
+        service.remove_image(image_id, force=force)
+        return {"status": "ok", "message": "Image removed"}
+    except ValueError as exc:
+        _handle_service_error(exc)
+    except DockerException as exc:
+        raise HTTPException(status_code=503, detail=f"Docker unavailable: {exc}") from exc
+    finally:
+        service.close()
+
+
+@router.post("/images/prune")
+def prune_images() -> dict[str, object]:
+    service = _open_docker_service()
+    try:
+        return service.prune_images()
+    except ValueError as exc:
+        _handle_service_error(exc)
+    except DockerException as exc:
+        raise HTTPException(status_code=503, detail=f"Docker unavailable: {exc}") from exc
+    finally:
+        service.close()

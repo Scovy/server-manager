@@ -21,6 +21,34 @@
   gap: var(--space-xs);
 }
 
+.backup-schedule {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.backup-schedule__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.backup-schedule__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--space-sm);
+}
+
+.backup-schedule__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
 @media (max-width: 768px) {
   .backup-restore {
     grid-template-columns: 1fr;

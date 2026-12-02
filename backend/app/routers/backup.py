@@ -2,22 +2,63 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any, NoReturn
+from typing import Any, Literal, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.database import engine, get_db
+from app.dependencies.auth import require_admin_user
+from app.models.setting import Setting
+from app.models.user import User
+from app.services.audit_service import record_audit_event
 from app.services.backup_service import BackupService
 from app.services.maintenance import MaintenanceBusy, gate
 
 router = APIRouter(prefix="/api/backup", tags=["backup"])
 
 MAX_BACKUP_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB safety limit
+BACKUP_SCHEDULE_KEY = "backup_schedule"
+DEFAULT_BACKUP_SCHEDULE: dict[str, Any] = {
+    "enabled": False,
+    "mode": "config",
+    "frequency": "daily",
+    "day_of_week": "sun",
+    "hour_utc": 3,
+    "retention_count": 7,
+    "last_run_at": None,
+    "last_status": None,
+}
+
+
+class BackupSchedulePayload(BaseModel):
+    enabled: bool = False
+    mode: Literal["config", "full"] = "config"
+    frequency: Literal["daily", "weekly"] = "daily"
+    day_of_week: Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"] = "sun"
+    hour_utc: int = Field(default=3, ge=0, le=23)
+    retention_count: int = Field(default=7, ge=1, le=90)
+
+
+async def load_backup_schedule(db: AsyncSession) -> dict[str, Any]:
+    row = await db.execute(select(Setting).where(Setting.key == BACKUP_SCHEDULE_KEY))
+    setting = row.scalar_one_or_none()
+    if setting is None or not setting.value:
+        return DEFAULT_BACKUP_SCHEDULE.copy()
+    try:
+        parsed = json.loads(str(setting.value))
+        if isinstance(parsed, dict):
+            return {**DEFAULT_BACKUP_SCHEDULE, **parsed}
+    except (ValueError, TypeError):
+        pass
+    return DEFAULT_BACKUP_SCHEDULE.copy()
 
 
 def _handle_service_error(exc: ValueError) -> NoReturn:
@@ -51,6 +92,42 @@ def list_backups() -> list[dict[str, Any]]:
         return service.list_backups()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to list backups: {exc}") from exc
+
+
+@router.get("/schedule")
+async def get_backup_schedule(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    return await load_backup_schedule(db)
+
+
+@router.put("/schedule")
+async def update_backup_schedule(
+    payload: BackupSchedulePayload,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_admin_user),
+) -> dict[str, Any]:
+    current = await load_backup_schedule(db)
+    updated = {
+        **current,
+        **payload.model_dump(),
+    }
+    serialized = json.dumps(updated)
+    row = await db.execute(select(Setting).where(Setting.key == BACKUP_SCHEDULE_KEY))
+    setting = row.scalar_one_or_none()
+    if setting is None:
+        db.add(Setting(key=BACKUP_SCHEDULE_KEY, value=serialized))
+    else:
+        setting.value = serialized
+    await record_audit_event(
+        db,
+        action="backup.schedule_update",
+        target=f"{updated['frequency']}@{updated['hour_utc']}h ({updated['mode']})",
+        user_id=current_user.id,
+        request=request,
+        success=True,
+    )
+    await db.commit()
+    return updated
 
 
 @router.get("/{filename}")

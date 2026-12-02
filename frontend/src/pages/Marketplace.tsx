@@ -2,11 +2,13 @@ import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import {
+  deployCustomCompose,
   deployMarketplaceTemplate,
   fetchInstalledApps,
   fetchMarketplaceTemplates,
   preflightMarketplaceTemplate,
   removeInstalledApp,
+  updateInstalledApp,
 } from '../api/marketplaceApi';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { dockerStatusWord, fill } from '../i18n/dictionary';
@@ -43,6 +45,16 @@ export default function Marketplace() {
   const [removeMessage, setRemoveMessage] = useState('');
   const [removeError, setRemoveError] = useState('');
   const [removingAppName, setRemovingAppName] = useState<string>('');
+  const [updatingAppName, setUpdatingAppName] = useState<string>('');
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customName, setCustomName] = useState('');
+  const [customPort, setCustomPort] = useState('');
+  const [customYaml, setCustomYaml] = useState(
+    'services:\n  app:\n    image: nginx:alpine\n    restart: unless-stopped\n',
+  );
+  const [customEnvText, setCustomEnvText] = useState('');
+  const [customDeploying, setCustomDeploying] = useState(false);
+  const [customError, setCustomError] = useState('');
 
   useEffect(() => {
     const trimmed = search.trim();
@@ -195,6 +207,56 @@ export default function Marketplace() {
     }
   }
 
+  async function handleUpdateInstalled(appName: string) {
+    setRemoveMessage('');
+    setRemoveError('');
+    setUpdatingAppName(appName);
+    try {
+      await updateInstalledApp(appName);
+      setRemoveMessage(fill(dict.marketUpdatedSuccess, { name: appName }));
+      await refetchInstalled();
+    } catch (err) {
+      setRemoveError(err instanceof Error ? err.message : 'Failed to update app');
+    } finally {
+      setUpdatingAppName('');
+    }
+  }
+
+  async function handleDeployCustom(event: FormEvent) {
+    event.preventDefault();
+    setCustomError('');
+    setDeployMessage('');
+    setDeploySuccessUrl('');
+    try {
+      const env = parseEnvText(customEnvText);
+      const parsedPort = customPort.trim() ? Number(customPort.trim()) : null;
+      if (parsedPort !== null && (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535)) {
+        setCustomError('Host port must be an integer between 1 and 65535.');
+        return;
+      }
+      setCustomDeploying(true);
+      const result = await deployCustomCompose({
+        app_name: customName.trim(),
+        compose_yaml: customYaml,
+        env,
+        host_port: parsedPort,
+      });
+      setDeployMessage(fill(dict.marketDeploySuccess, { name: result.app_name }));
+      setDeploySuccessUrl((result.app_url ? resolveAppUrl(result.app_url) : null) ?? '');
+      setCustomOpen(false);
+      setCustomName('');
+      setCustomPort('');
+      await Promise.all([
+        refetchInstalled(),
+        queryClient.invalidateQueries({ queryKey: ['domains-overview'] }),
+      ]);
+    } catch (err) {
+      setCustomError(err instanceof Error ? err.message : 'Failed to deploy custom stack');
+    } finally {
+      setCustomDeploying(false);
+    }
+  }
+
   async function handleConfirmRemove(purgeFiles: boolean) {
     if (!pendingRemoveApp) return;
     const appName = pendingRemoveApp.app_name;
@@ -245,7 +307,87 @@ export default function Marketplace() {
             </button>
           ))}
         </div>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={() => {
+            setCustomError('');
+            setCustomOpen((v) => !v);
+          }}
+        >
+          {dict.marketCustomOpenBtn}
+        </button>
       </div>
+
+      {customOpen ? (
+        <section className="ops-section">
+          <div className="ops-section__head">
+            <h2 className="ops-section__title">{dict.marketCustomTitle}</h2>
+          </div>
+          <div className="ops-section__body">
+            <form className="marketplace-deploy" onSubmit={(e) => void handleDeployCustom(e)}>
+              {customError ? (
+                <div className="ops-note ops-note--error" role="alert">
+                  {customError}
+                </div>
+              ) : null}
+              <label>
+                {dict.marketAppNameLabel}
+                <input
+                  className="input"
+                  value={customName}
+                  onChange={(e) => setCustomName(e.target.value)}
+                  placeholder="my-stack"
+                  required
+                />
+              </label>
+              <label>
+                {dict.marketCustomPortLabel}
+                <input
+                  className="input"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={customPort}
+                  onChange={(e) => setCustomPort(e.target.value)}
+                  placeholder="8080"
+                />
+              </label>
+              <label>
+                {dict.marketCustomYamlLabel}
+                <textarea
+                  className="input marketplace-deploy__env"
+                  value={customYaml}
+                  onChange={(e) => setCustomYaml(e.target.value)}
+                  rows={8}
+                  required
+                />
+              </label>
+              <label>
+                {dict.marketEnvLabel}
+                <textarea
+                  className="input marketplace-deploy__env"
+                  value={customEnvText}
+                  onChange={(e) => setCustomEnvText(e.target.value)}
+                />
+              </label>
+              <div className="marketplace-deploy__actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setCustomOpen(false)}
+                  disabled={customDeploying}
+                >
+                  {dict.commonCancel}
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={customDeploying}>
+                  {customDeploying ? dict.marketDeploying : dict.marketCustomDeployBtn}
+                </button>
+              </div>
+            </form>
+          </div>
+        </section>
+      ) : null}
 
       {removeError ? (
         <div className="ops-note ops-note--error" role="alert">
@@ -318,6 +460,16 @@ export default function Marketplace() {
                         >
                           {dict.commonOpenApp}
                         </a>
+                      ) : null}
+                      {!isOrphan ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => void handleUpdateInstalled(app.app_name)}
+                          disabled={updatingAppName === app.app_name || removingAppName === app.app_name}
+                        >
+                          {updatingAppName === app.app_name ? dict.marketUpdating : dict.marketUpdateBtn}
+                        </button>
                       ) : null}
                       <button
                         type="button"

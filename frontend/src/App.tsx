@@ -6,6 +6,7 @@
  * - React Router with protected MainLayout and public auth/setup routes
  */
 
+import { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './auth/AuthContext';
@@ -14,16 +15,17 @@ import MainLayout from './layouts/MainLayout';
 import { fetchSetupStatus } from './api/setupApi';
 import Login from './pages/Login';
 import CreateAccount from './pages/CreateAccount';
-import Dashboard from './pages/Dashboard';
-import Containers from './pages/Containers';
-import DockerResources from './pages/DockerResources';
-import Marketplace from './pages/Marketplace';
-import Domains from './pages/Domains';
-import Backup from './pages/Backup';
-import Security from './pages/Security';
-import Settings from './pages/Settings';
-import SetupWizard from './pages/SetupWizard';
 import './App.css';
+
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Containers = lazy(() => import('./pages/Containers'));
+const DockerResources = lazy(() => import('./pages/DockerResources'));
+const Marketplace = lazy(() => import('./pages/Marketplace'));
+const Domains = lazy(() => import('./pages/Domains'));
+const Backup = lazy(() => import('./pages/Backup'));
+const Security = lazy(() => import('./pages/Security'));
+const Settings = lazy(() => import('./pages/Settings'));
+const SetupWizard = lazy(() => import('./pages/SetupWizard'));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -102,6 +104,7 @@ function AppRoutes() {
 
   return (
     <BrowserRouter>
+      <Suspense fallback={<div className="ops-empty" role="status">Loading…</div>}>
       {!initialized ? (
         <Routes>
           <Route
@@ -163,6 +166,7 @@ function AppRoutes() {
           <Route path="*" element={<Navigate to={needsAdminSetup ? '/create-account' : '/dashboard'} replace />} />
         </Routes>
       )}
+      </Suspense>
     </BrowserRouter>
   );
 }

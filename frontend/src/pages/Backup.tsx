@@ -1,19 +1,32 @@
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import {
   downloadBackup,
   exportConfigBackup,
   exportFullBackup,
   fetchBackups,
+  fetchBackupSchedule,
   importConfigBackup,
   removeBackup,
+  updateBackupSchedule,
 } from '../api/backupApi';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { fill } from '../i18n/dictionary';
 import { useI18n } from '../i18n/LanguageProvider';
-import type { BackupItem } from '../types/backup';
+import type { BackupItem, BackupSchedule } from '../types/backup';
 import { formatBytes, formatDateTime, triggerBlobDownload } from '../utils/format';
 import './Backup.css';
+
+const DEFAULT_SCHEDULE: BackupSchedule = {
+  enabled: false,
+  mode: 'config',
+  frequency: 'daily',
+  day_of_week: 'sun',
+  hour_utc: 3,
+  retention_count: 7,
+  last_run_at: null,
+  last_status: null,
+};
 
 export default function Backup() {
   const { dict, locale } = useI18n();
@@ -29,6 +42,8 @@ export default function Backup() {
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [confirmRestoreOpen, setConfirmRestoreOpen] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [schedule, setSchedule] = useState<BackupSchedule>(DEFAULT_SCHEDULE);
+  const [savingSchedule, setSavingSchedule] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
@@ -36,14 +51,45 @@ export default function Backup() {
     setLoading(true);
     setError('');
     try {
-      const payload = await fetchBackups();
-      setBackups(payload);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load backups');
+      const [listRes, schedRes] = await Promise.allSettled([
+        fetchBackups(),
+        fetchBackupSchedule(),
+      ]);
+      if (listRes.status === 'fulfilled') {
+        setBackups(listRes.value);
+      } else {
+        setError(listRes.reason instanceof Error ? listRes.reason.message : 'Failed to load backups');
+      }
+      if (schedRes.status === 'fulfilled' && schedRes.value) {
+        setSchedule(schedRes.value);
+      }
     } finally {
       setLoading(false);
     }
   }, []);
+
+  async function handleSaveSchedule(event: FormEvent) {
+    event.preventDefault();
+    setSavingSchedule(true);
+    setError('');
+    setMessage('');
+    try {
+      const saved = await updateBackupSchedule({
+        enabled: schedule.enabled,
+        mode: schedule.mode,
+        frequency: schedule.frequency,
+        day_of_week: schedule.day_of_week,
+        hour_utc: schedule.hour_utc,
+        retention_count: schedule.retention_count,
+      });
+      setSchedule(saved);
+      setMessage(dict.backupScheduleSaved);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save schedule');
+    } finally {
+      setSavingSchedule(false);
+    }
+  }
 
   useEffect(() => {
     void loadBackups();
@@ -167,6 +213,126 @@ export default function Backup() {
           {message}
         </div>
       ) : null}
+
+      <section id="schedule" className="ops-section">
+        <div className="ops-section__head">
+          <h2 className="ops-section__title">{dict.backupScheduleTitle}</h2>
+        </div>
+        <div className="ops-section__body">
+          <form className="backup-schedule" onSubmit={(e) => void handleSaveSchedule(e)}>
+            <label className="backup-schedule__toggle">
+              <input
+                type="checkbox"
+                checked={schedule.enabled}
+                onChange={(e) => setSchedule((s) => ({ ...s, enabled: e.target.checked }))}
+              />
+              <span>{dict.backupScheduleEnable}</span>
+            </label>
+
+            <div className="backup-schedule__grid">
+              <label>
+                <span className="label">{dict.backupScheduleMode}</span>
+                <select
+                  className="input"
+                  value={schedule.mode}
+                  onChange={(e) =>
+                    setSchedule((s) => ({ ...s, mode: e.target.value as 'config' | 'full' }))
+                  }
+                >
+                  <option value="config">{dict.backupScheduleModeConfig}</option>
+                  <option value="full">{dict.backupScheduleModeFull}</option>
+                </select>
+              </label>
+
+              <label>
+                <span className="label">{dict.backupScheduleFreq}</span>
+                <select
+                  className="input"
+                  value={schedule.frequency}
+                  onChange={(e) =>
+                    setSchedule((s) => ({ ...s, frequency: e.target.value as 'daily' | 'weekly' }))
+                  }
+                >
+                  <option value="daily">{dict.backupScheduleDaily}</option>
+                  <option value="weekly">{dict.backupScheduleWeekly}</option>
+                </select>
+              </label>
+
+              {schedule.frequency === 'weekly' ? (
+                <label>
+                  <span className="label">{dict.backupScheduleDay}</span>
+                  <select
+                    className="input"
+                    value={schedule.day_of_week}
+                    onChange={(e) =>
+                      setSchedule((s) => ({
+                        ...s,
+                        day_of_week: e.target.value as BackupSchedule['day_of_week'],
+                      }))
+                    }
+                  >
+                    {(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const).map((day) => (
+                      <option key={day} value={day}>
+                        {day}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+
+              <label>
+                <span className="label">{dict.backupScheduleHour}</span>
+                <input
+                  className="input"
+                  type="number"
+                  min={0}
+                  max={23}
+                  value={schedule.hour_utc}
+                  onChange={(e) =>
+                    setSchedule((s) => ({
+                      ...s,
+                      hour_utc: Math.max(0, Math.min(23, Number(e.target.value) || 0)),
+                    }))
+                  }
+                />
+              </label>
+
+              <label>
+                <span className="label">{dict.backupScheduleRetention}</span>
+                <input
+                  className="input"
+                  type="number"
+                  min={1}
+                  max={90}
+                  value={schedule.retention_count}
+                  onChange={(e) =>
+                    setSchedule((s) => ({
+                      ...s,
+                      retention_count: Math.max(1, Math.min(90, Number(e.target.value) || 1)),
+                    }))
+                  }
+                />
+              </label>
+            </div>
+
+            <div className="backup-schedule__footer">
+              {schedule.last_run_at ? (
+                <p className="ops-section__hint">
+                  {fill(dict.backupScheduleLastRun, {
+                    time: formatDateTime(schedule.last_run_at, locale),
+                    status: schedule.last_status ?? 'ok',
+                  })}
+                </p>
+              ) : (
+                <span />
+              )}
+              <button type="submit" className="btn btn-primary" disabled={savingSchedule}>
+                {savingSchedule ? dict.commonSaving : dict.backupScheduleSave}
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
 
       <section className="ops-section">
         <div className="ops-section__head">

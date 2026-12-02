@@ -276,6 +276,30 @@ class DockerService:
             return self._apply_legacy_compose(container, command)
         return self._run_compose([*command, "up", "-d", "--force-recreate"])
 
+    def update_compose_stack(self, container_id: str) -> dict[str, str]:
+        """Pull latest images and recreate the container's Compose project."""
+        container = self._get_container_or_raise(container_id)
+        directory = self._project_directory(container)
+        files = self._compose_files(container)
+        labels = container.attrs.get("Config", {}).get("Labels") or {}
+        command = ["docker", "compose"]
+        if os.getenv("HOMELAB_DATA_MOUNT"):
+            runner, paths = self._compose_runner([directory, *files])
+            command = [*runner, "docker", "compose"]
+            directory, *files = paths
+
+        project = labels.get("com.docker.compose.project")
+        if project:
+            command.extend(["--project-name", str(project)])
+        for path in files:
+            command.extend(["-f", str(path)])
+        command.extend(["--project-directory", str(directory)])
+
+        pull_res = self._run_compose([*command, "pull"])
+        up_res = self._run_compose([*command, "up", "-d"])
+        combined = "\n".join(part for part in (pull_res.get("output"), up_res.get("output")) if part)
+        return {"status": "ok", "output": combined or "Stack updated successfully"}
+
     def _compose_runner(self, paths: list[Path]) -> tuple[list[str], list[Path]]:
         mounts = sorted(
             self._backend.attrs["Mounts"], key=lambda item: len(item["Destination"]), reverse=True
@@ -836,6 +860,79 @@ class DockerService:
             raise ValueError("Network not found") from exc
         except APIError as exc:
             raise ValueError(f"Docker API error: {exc.explanation}") from exc
+
+    def list_images(self) -> list[dict[str, Any]]:
+        """List Docker images with sizes, tags, and container usage status."""
+        used_image_ids: set[str] = set()
+        used_image_names: set[str] = set()
+        try:
+            for container in self.client.containers.list(all=True):
+                raw_id = str(container.attrs.get("Image") or "")
+                if raw_id:
+                    used_image_ids.add(raw_id)
+                    used_image_ids.add(raw_id.removeprefix("sha256:")[:12])
+                cfg_img = str((container.attrs.get("Config") or {}).get("Image") or "")
+                if cfg_img:
+                    used_image_names.add(cfg_img)
+        except Exception:
+            pass
+
+        rows: list[dict[str, Any]] = []
+        for image in self.client.images.list():
+            full_id = str(getattr(image, "id", "") or "")
+            short_id = full_id.removeprefix("sha256:")[:12]
+            tags = list(getattr(image, "tags", None) or [])
+            attrs = getattr(image, "attrs", None) or {}
+            in_use = (
+                full_id in used_image_ids
+                or short_id in used_image_ids
+                or any(tag in used_image_names for tag in tags)
+            )
+            rows.append(
+                {
+                    "id": short_id,
+                    "full_id": full_id,
+                    "tags": tags,
+                    "size_bytes": int(attrs.get("Size", 0) or 0),
+                    "created": str(attrs.get("Created", "") or ""),
+                    "in_use": in_use,
+                    "dangling": len(tags) == 0,
+                }
+            )
+        rows.sort(key=lambda item: (item["in_use"], item["size_bytes"]), reverse=True)
+        return rows
+
+    def remove_image(self, image_id: str, force: bool = False) -> None:
+        """Remove an unused Docker image by id or tag."""
+        candidate = image_id.strip()
+        if not candidate:
+            raise ValueError("Image id is required")
+        try:
+            image = self.client.images.get(candidate)
+            if not force:
+                for container in self.client.containers.list(all=True):
+                    if str(container.attrs.get("Image") or "") == str(image.id):
+                        raise ValueError("Image is in use by a container and cannot be removed")
+            self.client.images.remove(image=image.id, force=force)
+        except NotFound as exc:
+            raise ValueError("Image not found") from exc
+        except APIError as exc:
+            raise ValueError(f"Docker API error: {exc.explanation}") from exc
+
+    def prune_images(self) -> dict[str, Any]:
+        """Prune dangling Docker images and return reclaimed disk space."""
+        try:
+            result = self.client.images.prune(filters={"dangling": True})
+        except APIError as exc:
+            raise ValueError(f"Docker API error: {exc.explanation}") from exc
+
+        deleted = result.get("ImagesDeleted") or []
+        reclaimed = int(result.get("SpaceReclaimed", 0) or 0)
+        return {
+            "status": "ok",
+            "deleted_count": len(deleted),
+            "reclaimed_bytes": reclaimed,
+        }
 
     def _get_container_or_raise(self, container_id: str):
         try:

@@ -45,11 +45,11 @@ class BackupService:
         self._backup_dir = Path(settings.BACKUP_DIR).expanduser().resolve()
         self._backup_dir.mkdir(parents=True, exist_ok=True)
 
-    def create_backup(self, include_volumes: bool = False) -> Path:
+    def create_backup(self, include_volumes: bool = False, *, prefix: str = "") -> Path:
         """Create one backup archive and return its path."""
         timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
         backup_kind = "full" if include_volumes else "config"
-        archive_path = self._unique_archive_path(f"{backup_kind}-backup-{timestamp}.tar.gz")
+        archive_path = self._unique_archive_path(f"{prefix}{backup_kind}-backup-{timestamp}.tar.gz")
 
         with TemporaryDirectory(prefix=f"{backup_kind}-backup-stage-") as tmp:
             stage_root = Path(tmp)
@@ -115,6 +115,24 @@ class BackupService:
         """Delete one archive by filename."""
         target = self.get_backup_path(filename)
         target.unlink()
+
+    def prune_scheduled_backups(self, retention_count: int) -> int:
+        """Keep at most ``retention_count`` newest auto-* backup archives."""
+        keep = max(int(retention_count), 1)
+        auto_files = [
+            item
+            for item in self._backup_dir.glob("auto-*.tar.gz")
+            if item.is_file()
+        ]
+        auto_files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        removed = 0
+        for stale in auto_files[keep:]:
+            try:
+                stale.unlink()
+                removed += 1
+            except OSError:
+                pass
+        return removed
 
     def restore_backup(self, archive_path: Path) -> dict[str, Any]:
         """Restore config files and optional Docker volumes from one backup archive."""

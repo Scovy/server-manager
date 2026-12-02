@@ -39,6 +39,22 @@ export default function Settings() {
           </Link>
         </li>
         <li>
+          <Link className="settings-index__row" to="/backup#schedule">
+            <span className="settings-index__title">{dict.settingsScheduledBackupsTitle}</span>
+            <span className="settings-index__desc">
+              {dict.settingsScheduledBackupsDesc}
+            </span>
+          </Link>
+        </li>
+        <li>
+          <Link className="settings-index__row" to="/security#audit">
+            <span className="settings-index__title">{dict.settingsAuditTitle}</span>
+            <span className="settings-index__desc">
+              {dict.settingsAuditDesc}
+            </span>
+          </Link>
+        </li>
+        <li>
           <div className="settings-index__row settings-index__row--static">
             <span className="settings-index__title">{dict.settingsThemeTitle}</span>
             <span className="settings-index__desc">

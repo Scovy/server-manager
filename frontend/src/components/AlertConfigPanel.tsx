@@ -14,7 +14,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { fetchAlertConfig, updateAlertConfig } from '../api/metricsApi';
+import { fetchAlertConfig, sendTestWebhook, updateAlertConfig } from '../api/metricsApi';
 import type { AlertConfig } from '../types/metrics';
 import { useI18n } from '../i18n/LanguageProvider';
 import './AlertConfigPanel.css';
@@ -43,6 +43,9 @@ export default function AlertConfigPanel({ initialExpanded = false }: { initialE
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<Failure | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [testSuccess, setTestSuccess] = useState(false);
+  const [testError, setTestError] = useState<Failure | null>(null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { dict } = useI18n();
 
@@ -132,6 +135,21 @@ export default function AlertConfigPanel({ initialExpanded = false }: { initialE
     setDrafts((prev) => ({ ...prev, [field]: String(clamped) }));
   };
 
+  const handleTestWebhook = async () => {
+    if (!config?.webhook_url.trim()) return;
+    setTesting(true);
+    setTestSuccess(false);
+    setTestError(null);
+    try {
+      await sendTestWebhook(config.webhook_url.trim());
+      setTestSuccess(true);
+    } catch (err: unknown) {
+      setTestError(failureOf(err));
+    } finally {
+      setTesting(false);
+    }
+  };
+
   return (
     <article className="card alert-panel" id="alerts">
       <div className="alert-panel__header" onClick={() => setExpanded(!expanded)}>
@@ -186,6 +204,16 @@ export default function AlertConfigPanel({ initialExpanded = false }: { initialE
                 </div>
               )}
               {saved && <div className="alert-panel__msg success" role="status">{dict.alertSaved}</div>}
+              {testSuccess && (
+                <div className="alert-panel__msg success" role="status">
+                  {dict.alertTestSuccess}
+                </div>
+              )}
+              {testError !== null && (
+                <div className="alert-panel__msg error" role="alert">
+                  <span>{testError.backend || dict.alertSaveFailed}</span>
+                </div>
+              )}
 
               <p className="alert-panel__help">
                 {dict.alertHelp}
@@ -247,7 +275,26 @@ export default function AlertConfigPanel({ initialExpanded = false }: { initialE
                 />
               </div>
 
+              <label className="alert-panel__checkbox">
+                <input
+                  type="checkbox"
+                  checked={Boolean(config.container_alerts_enabled)}
+                  onChange={(e) =>
+                    setConfig({ ...config, container_alerts_enabled: e.target.checked })
+                  }
+                />
+                <span>{dict.alertContainerAlerts}</span>
+              </label>
+
               <div className="alert-panel__actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={testing || !config.webhook_url.trim()}
+                  onClick={() => void handleTestWebhook()}
+                >
+                  {testing ? dict.alertTesting : dict.alertTestBtn}
+                </button>
                 <button type="submit" className="btn btn-primary" disabled={saving}>
                   {saving ? dict.alertSaving : dict.alertSave}
                 </button>

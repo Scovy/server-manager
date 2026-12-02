@@ -3,6 +3,7 @@ export interface AuthUser {
   username: string;
   role: string;
   two_factor_enabled: boolean;
+  recovery_codes_remaining?: number;
 }
 
 export interface AuthSuccessResponse {
@@ -44,4 +45,5 @@ export interface TwoFactorVerifyResponse {
   token_type?: 'bearer';
   expires_in?: number;
   user?: AuthUser;
+  recovery_codes?: string[];
 }

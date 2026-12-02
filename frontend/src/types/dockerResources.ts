@@ -32,3 +32,19 @@ export interface DockerNetwork {
   labels: Record<string, string>;
   protected: boolean;
 }
+
+export interface DockerImage {
+  id: string;
+  full_id: string;
+  tags: string[];
+  size_bytes: number;
+  created: string;
+  in_use: boolean;
+  dangling: boolean;
+}
+
+export interface ImagePruneResult {
+  status: string;
+  deleted_count: number;
+  reclaimed_bytes: number;
+}

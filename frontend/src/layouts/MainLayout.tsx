@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
@@ -213,7 +213,9 @@ export default function MainLayout() {
 
       <main id="main-content" tabIndex={-1} className="content">
         <div className="content__inner animate-fade-in">
-          <Outlet />
+          <Suspense fallback={<p className="ops-empty" role="status">…</p>}>
+            <Outlet />
+          </Suspense>
         </div>
       </main>
     </div>

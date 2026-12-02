@@ -35,7 +35,7 @@ import {
 } from '../metrics/metricsSeries';
 import type { ChartPoint } from '../metrics/metricsSeries';
 import { fetchMetricsHistory } from '../api/metricsApi';
-import type { HistoryPoint, MetricsSnapshot, WSStatus } from '../types/metrics';
+import type { HistoryPoint, MetricsRange, MetricsSnapshot, WSStatus } from '../types/metrics';
 import { useI18n } from '../i18n/LanguageProvider';
 import { fill } from '../i18n/dictionary';
 import type { Dictionary, NumFmt } from '../i18n/dictionary';
@@ -139,6 +139,7 @@ function ContainersCard({
 
 export default function Dashboard() {
   const { current, currentTs, history: wsHistory, status } = useMetricsWS();
+  const [range, setRange] = useState<MetricsRange>('1h');
   const [dbHistory, setDbHistory] = useState<ChartPoint[]>([]);
   const [historyFailed, setHistoryFailed] = useState(false);
   const location = useLocation();
@@ -160,7 +161,11 @@ export default function Dashboard() {
   const loadSeq = useRef(0);
   const loadHistory = useCallback(() => {
     const seq = ++loadSeq.current;
-    fetchMetricsHistory({ limit: HISTORY_LIMIT })
+    const req =
+      range === '1h'
+        ? fetchMetricsHistory({ limit: HISTORY_LIMIT })
+        : fetchMetricsHistory({ range, max_points: 120 });
+    req
       .then((rows) => {
         // a newer request superseded this response — keep the newer history
         if (loadSeq.current !== seq) return;
@@ -172,7 +177,7 @@ export default function Dashboard() {
         console.warn('Failed to fetch metrics history:', err);
         setHistoryFailed(true);
       });
-  }, []);
+  }, [range]);
 
   useEffect(() => {
     loadHistory();
@@ -199,22 +204,37 @@ export default function Dashboard() {
   const currentRx = liveOk ? lastLive?.recv_rate ?? null : null;
   const currentTx = liveOk ? lastLive?.sent_rate ?? null : null;
 
-  // Exact [chartNow−1h, chartNow] window; boundary rows filtered by real ts.
+  const rangeSpanMs =
+    range === '7d' ? 7 * 24 * 60 * 60 * 1000 : range === '24h' ? 24 * 60 * 60 * 1000 : 60 * 60 * 1000;
+
+  // Exact [chartNow−1h, chartNow] window for 1h; downsampled server points for 24h/7d.
   const window1h = useMemo(() => hourWindow(chartNow), [chartNow]);
-  const restWindow = useMemo(() => inWindow(dbHistory, window1h), [dbHistory, window1h]);
-  const liveWindow = useMemo(() => inWindow(wsHistory, window1h), [wsHistory, window1h]);
+  const restWindow = useMemo(
+    () => (range === '1h' ? inWindow(dbHistory, window1h) : dbHistory),
+    [dbHistory, window1h, range],
+  );
+  const liveWindow = useMemo(
+    () => (range === '1h' ? inWindow(wsHistory, window1h) : []),
+    [wsHistory, window1h, range],
+  );
   const mergedWindow = useMemo(() => mergeSeries(restWindow, liveWindow), [restWindow, liveWindow]);
 
   const cpuSeries = useMemo(
-    () => bucketValueByMinute(mergedWindow.map((p) => ({ ts: p.ts, value: p.cpu })), window1h.bucketStarts),
-    [mergedWindow, window1h],
+    () =>
+      range === '1h'
+        ? bucketValueByMinute(mergedWindow.map((p) => ({ ts: p.ts, value: p.cpu })), window1h.bucketStarts)
+        : dbHistory.map((p) => ({ ts: p.ts, value: p.cpu })),
+    [mergedWindow, window1h, range, dbHistory],
   );
   const ramSeries = useMemo(
-    () => bucketValueByMinute(mergedWindow.map((p) => ({ ts: p.ts, value: p.ram })), window1h.bucketStarts),
-    [mergedWindow, window1h],
+    () =>
+      range === '1h'
+        ? bucketValueByMinute(mergedWindow.map((p) => ({ ts: p.ts, value: p.ram })), window1h.bucketStarts)
+        : dbHistory.map((p) => ({ ts: p.ts, value: p.ram })),
+    [mergedWindow, window1h, range, dbHistory],
   );
 
-  // Real context for the CPU reading: the peak of the visible hour.
+  // Real context for the CPU reading: the peak of the visible window.
   const cpuPeak = useMemo(() => {
     let peak: number | null = null;
     for (const p of cpuSeries) {
@@ -226,17 +246,28 @@ export default function Dashboard() {
   // Rates per source only — never across a REST/WS boundary. Live wins
   // where it has continuous coverage; REST backfills the rest.
   const liveRates = useMemo(() => toNetworkRates(liveWindow, LIVE_MAX_DT_MS), [liveWindow]);
-  const restRates = useMemo(() => toNetworkRates(restWindow, REST_MAX_DT_MS), [restWindow]);
+  const restRates = useMemo(
+    () => toNetworkRates(restWindow, range === '1h' ? REST_MAX_DT_MS : rangeSpanMs),
+    [restWindow, range, rangeSpanMs],
+  );
   const networkSeries = useMemo(
-    () => mergeNetworkBuckets(liveRates, restRates, window1h.bucketStarts),
-    [liveRates, restRates, window1h],
+    () =>
+      range === '1h'
+        ? mergeNetworkBuckets(liveRates, restRates, window1h.bucketStarts)
+        : restRates.map((r) => ({ ts: r.ts, sent_rate: r.sent_rate, recv_rate: r.recv_rate })),
+    [liveRates, restRates, window1h, range],
   );
 
   const xDomain = useMemo<[number, number]>(
-    () => [window1h.start, window1h.end],
-    [window1h.start, window1h.end],
+    () => (range === '1h' ? [window1h.start, window1h.end] : [chartNow - rangeSpanMs, chartNow]),
+    [window1h.start, window1h.end, range, chartNow, rangeSpanMs],
   );
-  const ticks = window1h.ticks;
+  const ticks = useMemo(() => {
+    if (range === '1h') return window1h.ticks;
+    const start = chartNow - rangeSpanMs;
+    const step = rangeSpanMs / 4;
+    return [0, 1, 2, 3, 4].map((i) => Math.round(start + i * step));
+  }, [range, window1h.ticks, chartNow, rangeSpanMs]);
 
   let badgeClass = 'badge-warning';
   let badgeText = dict.dashConnecting;
@@ -370,6 +401,26 @@ export default function Dashboard() {
       </section>
 
       {/* ── Chart band ─────────────────────────────────────────────────────── */}
+      <div className="dashboard__range-bar" role="group" aria-label={dict.dashRangeAria}>
+        {(
+          [
+            ['1h', dict.dashRange1h],
+            ['24h', dict.dashRange24h],
+            ['7d', dict.dashRange7d],
+          ] as const
+        ).map(([val, label]) => (
+          <button
+            key={val}
+            type="button"
+            className={`btn ${range === val ? 'btn-primary' : 'btn-secondary'}`}
+            aria-pressed={range === val}
+            onClick={() => setRange(val)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       <div className="dashboard__charts">
         <MetricChart
           title={dict.chartCpu}

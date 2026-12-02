@@ -19,6 +19,7 @@ DEFAULT_ALERT_CONFIG: dict[str, Any] = {
     "ram_threshold": 85,
     "disk_threshold": 90,
     "webhook_url": "",
+    "container_alerts_enabled": False,
 }
 
 
@@ -56,11 +57,14 @@ class ThresholdAlerts:
     def __init__(self) -> None:
         self.config: dict[str, Any] = {}
         self.delivered: set[str] = set()
+        self.seen_running: set[str] = set()
+        self.alerted_containers: set[str] = set()
 
     async def evaluate(self, snapshot: MetricsSnapshot, config: dict[str, Any]) -> None:
         if self.config != config:
             self.config = config.copy()
             self.delivered.clear()
+            self.alerted_containers.clear()
         if not config["webhook_url"]:
             return
 
@@ -85,3 +89,39 @@ class ThresholdAlerts:
             logger.warning("Alert delivery failed. The next sample will retry active alerts.")
             return
         self.delivered.update(exceeded)
+
+    async def evaluate_containers(
+        self, container_statuses: dict[str, str], config: dict[str, Any]
+    ) -> None:
+        """Fire a deduplicated alert when a container becomes unhealthy/restarting/dead or crashes."""
+        if not config.get("container_alerts_enabled") or not config.get("webhook_url"):
+            return
+
+        unhealthy_now: dict[str, str] = {}
+        for name, raw_status in container_statuses.items():
+            status_val = str(raw_status or "").lower()
+            if status_val == "running":
+                self.seen_running.add(name)
+                continue
+            if status_val in {"unhealthy", "restarting", "dead"}:
+                unhealthy_now[name] = f"Container `{name}` is **{status_val}**"
+            elif status_val == "exited" and name in self.seen_running:
+                unhealthy_now[name] = f"Container `{name}` unexpectedly **exited**"
+
+        # Clear recovery for containers no longer failing.
+        self.alerted_containers.intersection_update(unhealthy_now)
+        new_lines = [msg for name, msg in unhealthy_now.items() if name not in self.alerted_containers]
+        if not new_lines:
+            return
+
+        try:
+            async with httpx.AsyncClient(timeout=5) as client:
+                response = await client.post(
+                    config["webhook_url"],
+                    json={"content": "**Homelab Container Alert**\n" + "\n".join(new_lines)},
+                )
+                response.raise_for_status()
+        except (httpx.HTTPError, httpx.InvalidURL):
+            logger.warning("Container alert delivery failed. Will retry on next tick.")
+            return
+        self.alerted_containers.update(unhealthy_now)

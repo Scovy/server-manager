@@ -1,22 +1,26 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   createVolume,
+  deleteImage,
   deleteNetwork,
   deleteVolume,
   fetchDisks,
+  fetchImages,
   fetchNetworks,
   fetchVolumes,
+  pruneImages,
 } from '../api/dockerResourcesApi';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { fill } from '../i18n/dictionary';
 import { useI18n } from '../i18n/LanguageProvider';
-import type { DockerDisk, DockerNetwork, DockerVolume } from '../types/dockerResources';
+import type { DockerDisk, DockerImage, DockerNetwork, DockerVolume } from '../types/dockerResources';
 import { formatBytes } from '../utils/format';
 import './DockerResources.css';
 
 type PendingDelete =
   | { kind: 'volume'; name: string }
   | { kind: 'network'; id: string; name: string }
+  | { kind: 'image'; id: string; name: string }
   | null;
 
 export default function DockerResources() {
@@ -24,8 +28,10 @@ export default function DockerResources() {
   const [volumes, setVolumes] = useState<DockerVolume[]>([]);
   const [disks, setDisks] = useState<DockerDisk[]>([]);
   const [networks, setNetworks] = useState<DockerNetwork[]>([]);
+  const [images, setImages] = useState<DockerImage[]>([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [pruning, setPruning] = useState(false);
   const [deletingKey, setDeletingKey] = useState('');
   const [pendingDelete, setPendingDelete] = useState<PendingDelete>(null);
   const [newVolumeName, setNewVolumeName] = useState('');
@@ -36,10 +42,11 @@ export default function DockerResources() {
     setLoading(true);
     setError('');
     try {
-      const [volRes, diskRes, netRes] = await Promise.allSettled([
+      const [volRes, diskRes, netRes, imgRes] = await Promise.allSettled([
         fetchVolumes(),
         fetchDisks(),
         fetchNetworks(),
+        fetchImages(),
       ]);
 
       const errors: string[] = [];
@@ -59,6 +66,10 @@ export default function DockerResources() {
         setNetworks(netRes.value);
       } else {
         errors.push(netRes.reason instanceof Error ? netRes.reason.message : 'Failed to load networks');
+      }
+
+      if (imgRes.status === 'fulfilled') {
+        setImages(imgRes.value ?? []);
       }
 
       if (errors.length > 0) {
@@ -108,7 +119,12 @@ export default function DockerResources() {
   async function handleConfirmDelete() {
     if (!pendingDelete) return;
     const target = pendingDelete;
-    const busyId = target.kind === 'volume' ? `vol:${target.name}` : `net:${target.id}`;
+    const busyId =
+      target.kind === 'volume'
+        ? `vol:${target.name}`
+        : target.kind === 'network'
+          ? `net:${target.id}`
+          : `img:${target.id}`;
     setDeletingKey(busyId);
     setError('');
     setMessage('');
@@ -116,9 +132,12 @@ export default function DockerResources() {
       if (target.kind === 'volume') {
         await deleteVolume(target.name);
         setMessage(fill(dict.storageVolumeRemoved, { name: target.name }));
-      } else {
+      } else if (target.kind === 'network') {
         await deleteNetwork(target.id);
         setMessage(fill(dict.storageNetworkRemoved, { name: target.name }));
+      } else {
+        await deleteImage(target.id);
+        setMessage(dict.storageImageRemoved);
       }
       setPendingDelete(null);
       await loadResources();
@@ -128,11 +147,33 @@ export default function DockerResources() {
           ? err.message
           : target.kind === 'volume'
             ? 'Failed to delete volume'
-            : 'Failed to delete network',
+            : target.kind === 'network'
+              ? 'Failed to delete network'
+              : 'Failed to delete image',
       );
       setPendingDelete(null);
     } finally {
       setDeletingKey('');
+    }
+  }
+
+  async function handlePruneImages() {
+    setPruning(true);
+    setError('');
+    setMessage('');
+    try {
+      const res = await pruneImages();
+      setMessage(
+        fill(dict.storagePrunedNotice, {
+          count: res.deleted_count,
+          size: formatBytes(res.reclaimed_bytes, locale),
+        }),
+      );
+      await loadResources();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to prune images');
+    } finally {
+      setPruning(false);
     }
   }
 
@@ -367,17 +408,83 @@ export default function DockerResources() {
         </div>
       </section>
 
+      <section className="ops-section">
+        <div className="ops-section__head">
+          <h2 className="ops-section__title">{dict.storageImagesTitle}</h2>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => void handlePruneImages()}
+            disabled={pruning || loading}
+          >
+            {pruning ? dict.storagePruningImages : dict.storagePruneImages}
+          </button>
+        </div>
+        <div className="ops-section__body">
+          <div className="ops-scroll" role="region" aria-label={dict.storageImagesTableAria} tabIndex={0}>
+            <table className="ops-table docker-resource-table">
+              <thead>
+                <tr>
+                  <th scope="col">{dict.storageColTag}</th>
+                  <th scope="col">{dict.storageColId}</th>
+                  <th scope="col">{dict.storageColSize}</th>
+                  <th scope="col">{dict.storageColActions}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {images.map((image) => {
+                  const label = image.tags[0] || `<none> (${image.id})`;
+                  const busy = deletingKey === `img:${image.id}`;
+                  return (
+                    <tr key={image.full_id || image.id}>
+                      <td>
+                        <span
+                          className="docker-resource-table__truncate docker-resource-table__truncate--name"
+                          title={image.tags.join(', ') || image.id}
+                        >
+                          {label}
+                        </span>
+                      </td>
+                      <td>{image.id}</td>
+                      <td>{formatBytes(image.size_bytes, locale)}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className={`btn ${image.in_use ? 'btn-secondary' : 'btn-danger'}`}
+                          disabled={image.in_use || busy}
+                          onClick={() => setPendingDelete({ kind: 'image', id: image.id, name: label })}
+                        >
+                          {image.in_use ? dict.storageInUse : dict.commonDelete}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {loading && images.length === 0 ? <p className="ops-empty">{dict.storageLoadingImages}</p> : null}
+          {!loading && images.length === 0 ? <p className="ops-empty">{dict.storageNoImages}</p> : null}
+        </div>
+      </section>
+
       <ConfirmDialog
         open={pendingDelete !== null}
         title={
           pendingDelete?.kind === 'volume'
             ? fill(dict.storageDeleteVolTitle, { name: pendingDelete.name })
-            : pendingDelete
+            : pendingDelete?.kind === 'network'
               ? fill(dict.storageDeleteNetTitle, { name: pendingDelete.name })
-              : ''
+              : pendingDelete
+                ? fill(dict.storageDeleteImgTitle, { name: pendingDelete.name })
+                : ''
         }
         description={
-          pendingDelete?.kind === 'volume' ? dict.storageDeleteVolDesc : dict.storageDeleteNetDesc
+          pendingDelete?.kind === 'volume'
+            ? dict.storageDeleteVolDesc
+            : pendingDelete?.kind === 'network'
+              ? dict.storageDeleteNetDesc
+              : dict.storageDeleteImgDesc
         }
         confirmLabel={dict.commonDelete}
         cancelLabel={dict.commonCancel}

@@ -18,6 +18,7 @@ from app.config import settings
 from app.database import async_session
 from app.dependencies.auth import require_admin_user, require_websocket_admin
 from app.routers import (
+    audit,
     auth,
     backup,
     containers,
@@ -27,6 +28,7 @@ from app.routers import (
     marketplace,
     metrics,
     setup,
+    users,
 )
 from app.services.docker_client import docker_client_manager
 from app.services.maintenance import MaintenanceMiddleware
@@ -112,6 +114,8 @@ management.include_router(containers.router)
 management.include_router(docker_resources.router)
 management.include_router(marketplace.router)
 management.include_router(domains.router)
+management.include_router(users.router)
+management.include_router(audit.router)
 app.include_router(management)
 
 streams = APIRouter(dependencies=[Depends(require_websocket_admin)])

@@ -11,6 +11,7 @@ import {
   removeContainer,
   runContainerAction,
   updateCompose,
+  updateContainerStack,
   updateEnvText,
 } from '../api/containersApi';
 import { fetchInstalledApps } from '../api/marketplaceApi';
@@ -186,8 +187,9 @@ export default function Containers() {
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
-  const [busyAction, setBusyAction] = useState<ContainerAction | 'remove' | null>(null);
+  const [busyAction, setBusyAction] = useState<ContainerAction | 'remove' | 'update' | null>(null);
   const [removeDialogOpen, setRemoveDialogOpen] = useState(false);
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
 
   const selectedIdRef = useRef<string>('');
   const loadSeqRef = useRef<number>(0);
@@ -463,6 +465,28 @@ export default function Containers() {
       setRemoveDialogOpen(false);
       if (selectedIdRef.current === id) {
         setError(sanitizeDetail(err instanceof Error ? err.message : 'Failed to remove container'));
+      }
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleConfirmUpdate() {
+    const id = selectedId;
+    if (!id || !composeAvailable) return;
+    setBusyAction('update');
+    setMessage('');
+    setError('');
+    setRecoveryNotice('');
+    try {
+      await updateContainerStack(id);
+      setUpdateDialogOpen(false);
+      if (selectedIdRef.current === id) setMessage(dict.containersUpdatedNotice);
+      await Promise.all([loadContainers(), refreshSelectedSnapshot(id)]);
+    } catch (err) {
+      setUpdateDialogOpen(false);
+      if (selectedIdRef.current === id) {
+        setError(sanitizeDetail(err instanceof Error ? err.message : 'Failed to update stack'));
       }
     } finally {
       setBusyAction(null);
@@ -785,6 +809,16 @@ export default function Containers() {
                     >
                       {dict.containersActionKill}
                     </button>
+                    {composeAvailable ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => setUpdateDialogOpen(true)}
+                        disabled={busyAction !== null}
+                      >
+                        {busyAction === 'update' ? dict.containersUpdating : dict.containersActionUpdate}
+                      </button>
+                    ) : null}
                     {openAppUrl ? (
                       <a
                         className="btn btn-secondary"
@@ -997,6 +1031,18 @@ export default function Containers() {
         checkboxLabel={dict.containersRemoveVolumesOpt}
         onConfirm={(removeVols) => void handleConfirmRemove(removeVols)}
         onCancel={() => setRemoveDialogOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={updateDialogOpen && selected !== null}
+        title={selected ? fill(dict.containersUpdateTitle, { name: selected.name }) : ''}
+        description={dict.containersUpdateDesc}
+        confirmLabel={dict.containersActionUpdate}
+        cancelLabel={dict.commonCancel}
+        danger={false}
+        busy={busyAction === 'update'}
+        onConfirm={() => void handleConfirmUpdate()}
+        onCancel={() => setUpdateDialogOpen(false)}
       />
     </div>
   );

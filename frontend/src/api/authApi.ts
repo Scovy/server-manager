@@ -233,3 +233,56 @@ export async function verifyTwoFactor(code: string): Promise<TwoFactorVerifyResp
   }
   return data;
 }
+
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<AuthSuccessResponse> {
+  const res = await authenticatedFetch(`${BASE}/change-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      current_password: currentPassword,
+      new_password: newPassword,
+    }),
+  });
+  const data = await parseJson<AuthSuccessResponse>(res, 'Failed to change password');
+  if (data.access_token) {
+    sessionGeneration++;
+    setStoredAccessToken(data.access_token);
+  }
+  return data;
+}
+
+export async function disableTwoFactor(
+  password: string,
+  code: string,
+): Promise<AuthSuccessResponse> {
+  const res = await authenticatedFetch(`${BASE}/2fa/disable`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password, code }),
+  });
+  const data = await parseJson<AuthSuccessResponse>(res, 'Failed to disable 2FA');
+  if (data.access_token) {
+    sessionGeneration++;
+    setStoredAccessToken(data.access_token);
+  }
+  return data;
+}
+
+export async function regenerateRecoveryCodes(
+  password: string,
+  code: string,
+): Promise<string[]> {
+  const res = await authenticatedFetch(`${BASE}/2fa/recovery-codes/regenerate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password, code }),
+  });
+  const data = await parseJson<{ recovery_codes: string[] }>(
+    res,
+    'Failed to regenerate recovery codes',
+  );
+  return data.recovery_codes;
+}

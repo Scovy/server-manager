@@ -1070,3 +1070,122 @@ def remove_deployed_app(container_name: str, app_dir: str, purge_files: bool = F
         shutil.rmtree(app_path)
 
     return "Application removed"
+
+
+def update_deployed_app(app_dir: str, compose_path: str) -> str:
+    """Pull latest container images and recreate a deployed marketplace/custom Compose stack."""
+    compose_file = Path(compose_path)
+    app_path = Path(app_dir)
+    if not compose_file.is_file():
+        raise ValueError("Compose file not found for installed app")
+
+    try:
+        pull = subprocess.run(
+            ["docker", "compose", "-f", str(compose_file), "pull"],
+            cwd=str(app_path),
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+        if pull.returncode != 0:
+            err = pull.stderr.strip() or pull.stdout.strip() or "docker compose pull failed"
+            raise ValueError(f"Update pull failed: {err}")
+
+        up = subprocess.run(
+            ["docker", "compose", "-f", str(compose_file), "up", "-d"],
+            cwd=str(app_path),
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+        if up.returncode != 0:
+            err = up.stderr.strip() or up.stdout.strip() or "docker compose up failed"
+            raise ValueError(f"Update apply failed: {err}")
+    except OSError as exc:
+        raise ValueError(f"Failed to run docker compose: {exc}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("App update timed out") from exc
+
+    return (up.stdout or pull.stdout or "Application updated successfully").strip()
+
+
+def deploy_custom_compose(
+    app_name: str,
+    compose_yaml: str,
+    env: dict[str, str],
+    host_port: int | None = None,
+) -> MarketplaceDeployResult:
+    """Validate and deploy a user-supplied Docker Compose stack."""
+    import yaml
+
+    cleaned_name = app_name.strip()
+    if not APP_NAME_PATTERN.fullmatch(cleaned_name):
+        raise ValueError(
+            "App name must be 3-41 lowercase letters, numbers, or hyphens (DNS-safe)"
+        )
+    if not compose_yaml or not compose_yaml.strip():
+        raise ValueError("Compose YAML content is required")
+    try:
+        parsed = yaml.safe_load(compose_yaml)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Invalid Compose YAML: {exc}") from exc
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("services"), dict) or not parsed["services"]:
+        raise ValueError("Compose YAML must define a non-empty 'services' mapping")
+
+    if host_port is not None:
+        if host_port < 1 or host_port > 65535:
+            raise ValueError("Host port must be between 1 and 65535")
+        if not is_port_available(host_port):
+            raise ValueError(f"Host port {host_port} is already in use")
+
+    root = Path(settings.MARKETPLACE_APPS_DIR).expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    app_dir = root / cleaned_name
+    if app_dir.exists():
+        raise ValueError("App directory already exists on disk")
+    app_dir.mkdir(parents=True, exist_ok=False)
+
+    compose_path = app_dir / "docker-compose.yml"
+    env_path = app_dir / ".env"
+
+    try:
+        compose_path.write_text(compose_yaml, encoding="utf-8")
+        env_lines = []
+        for k, v in env.items():
+            key = k.strip()
+            if not key or "\n" in key or "\r" in key or "\n" in v or "\r" in v:
+                raise ValueError(f"Invalid environment variable: {key!r}")
+            env_lines.append(f"{key}={v}")
+        env_path.write_text("\n".join(env_lines) + ("\n" if env_lines else ""), encoding="utf-8")
+
+        proc = subprocess.run(
+            ["docker", "compose", "-p", f"homelab-custom-{cleaned_name}", "-f", str(compose_path), "up", "-d"],
+            cwd=str(app_dir),
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+        if proc.returncode != 0:
+            err = proc.stderr.strip() or proc.stdout.strip() or "docker compose up failed"
+            shutil.rmtree(app_dir, ignore_errors=True)
+            raise ValueError(f"Custom stack deploy failed: {err}")
+    except ValueError:
+        shutil.rmtree(app_dir, ignore_errors=True)
+        raise
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        shutil.rmtree(app_dir, ignore_errors=True)
+        raise ValueError(f"Failed to deploy custom stack: {exc}") from exc
+
+    return {
+        "status": "ok",
+        "template_id": "custom",
+        "app_name": cleaned_name,
+        "host_port": host_port or 0,
+        "app_dir": str(app_dir),
+        "compose_path": str(compose_path),
+        "app_url": f"http://127.0.0.1:{host_port}" if host_port else "",
+        "output": proc.stdout.strip() or "Custom stack deployed successfully",
+    }

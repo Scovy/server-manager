@@ -18,5 +18,6 @@ class Base(DeclarativeBase):
 from app.models.app import App  # noqa: E402, F401
 from app.models.audit_log import AuditLog  # noqa: E402, F401
 from app.models.metrics_history import MetricsHistory  # noqa: E402, F401
+from app.models.recovery_code import UserRecoveryCode  # noqa: E402, F401
 from app.models.setting import Setting  # noqa: E402, F401
 from app.models.user import User  # noqa: E402, F401

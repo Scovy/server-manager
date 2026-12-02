@@ -1,5 +1,11 @@
 import { requestJson } from './client';
-import type { DockerDisk, DockerNetwork, DockerVolume } from '../types/dockerResources';
+import type {
+  DockerDisk,
+  DockerImage,
+  DockerNetwork,
+  DockerVolume,
+  ImagePruneResult,
+} from '../types/dockerResources';
 
 const BASE = '/api';
 
@@ -44,5 +50,25 @@ export async function deleteNetwork(id: string): Promise<void> {
     `${BASE}/networks/${encodeURIComponent(id)}`,
     { method: 'DELETE' },
     'Failed to delete network',
+  );
+}
+
+export async function fetchImages(): Promise<DockerImage[]> {
+  return requestJson<DockerImage[]>(`${BASE}/images`, undefined, 'Failed to fetch images');
+}
+
+export async function deleteImage(id: string): Promise<void> {
+  await requestJson<{ status: string }>(
+    `${BASE}/images/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+    'Failed to delete image',
+  );
+}
+
+export async function pruneImages(): Promise<ImagePruneResult> {
+  return requestJson<ImagePruneResult>(
+    `${BASE}/images/prune`,
+    { method: 'POST' },
+    'Failed to prune unused images',
   );
 }

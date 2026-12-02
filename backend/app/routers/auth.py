@@ -16,6 +16,7 @@ from app.config import settings
 from app.database import get_db
 from app.dependencies.auth import require_current_user
 from app.models.user import User
+from app.services.audit_service import record_audit_event
 from app.services.auth_service import (
     REFRESH_COOKIE_NAME,
     REFRESH_COOKIE_PATH,
@@ -23,11 +24,15 @@ from app.services.auth_service import (
     authenticate_login,
     build_totp_uri,
     bump_refresh_version,
+    change_user_password,
+    count_unused_recovery_codes,
     create_initial_admin,
     create_pending_totp,
     decode_refresh_token,
+    disable_two_factor,
     extract_refresh_version,
     extract_subject_user_id,
+    generate_recovery_codes,
     get_refresh_version,
     get_user_by_id,
     issue_tokens,
@@ -81,6 +86,7 @@ class AuthUserResponse(BaseModel):
     username: str
     role: str
     two_factor_enabled: bool
+    recovery_codes_remaining: int = 0
 
 
 class AuthSuccessResponse(BaseModel):
@@ -100,12 +106,27 @@ class TwoFactorRequiredResponse(BaseModel):
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=128)
     password: str = Field(min_length=1, max_length=256)
-    totp_code: str | None = Field(default=None, max_length=12)
+    totp_code: str | None = Field(default=None, max_length=32)
 
 
 class InitialAdminCreateRequest(BaseModel):
     username: str = Field(min_length=1, max_length=128)
     password: str = Field(min_length=8, max_length=256)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=8, max_length=256)
+
+
+class TwoFactorDisableRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=256)
+    code: str = Field(min_length=6, max_length=32)
+
+
+class RecoveryCodesResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+    recovery_codes: list[str]
 
 
 class StatusResponse(BaseModel):
@@ -133,6 +154,7 @@ class TwoFactorVerifyResponse(BaseModel):
     token_type: Literal["bearer"] | None = None
     expires_in: int | None = None
     user: AuthUserResponse | None = None
+    recovery_codes: list[str] | None = None
 
 
 def _client_key(request: Request, subject: str) -> str:
@@ -170,6 +192,10 @@ async def login(
         )
     except AuthError as exc:
         _login_limiter.record_failure(rate_key)
+        await record_audit_event(
+            db, action="auth.login", target=payload.username.strip(), request=request, success=False
+        )
+        await db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
 
     if result.two_factor_required:
@@ -178,6 +204,14 @@ async def login(
         )
 
     _login_limiter.reset(rate_key)
+    await record_audit_event(
+        db,
+        action="auth.login",
+        target=result.user.username,
+        user_id=result.user.id,
+        request=request,
+        success=True,
+    )
     refresh_version = await get_refresh_version(db, result.user.id)
     tokens = issue_tokens(result.user, refresh_version)
     _set_refresh_cookie(response, tokens.refresh_token, secure=_is_secure_request(request))
@@ -284,9 +318,64 @@ async def logout(
 
 
 @router.get("/me", response_model=AuthUserResponse)
-async def me(current_user: User = Depends(require_current_user)) -> AuthUserResponse:
+async def me(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_current_user),
+) -> AuthUserResponse:
     """Return current authenticated user profile."""
-    return AuthUserResponse(**serialize_auth_user(current_user))
+    remaining = (
+        await count_unused_recovery_codes(db, current_user.id)
+        if current_user.totp_secret
+        else 0
+    )
+    return AuthUserResponse(
+        **serialize_auth_user(current_user),
+        recovery_codes_remaining=remaining,
+    )
+
+
+@router.post("/change-password", response_model=AuthSuccessResponse)
+async def change_password(
+    payload: ChangePasswordRequest,
+    response: Response,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_current_user),
+) -> AuthSuccessResponse:
+    """Change current user's password and rotate active refresh sessions."""
+    try:
+        next_version = await change_user_password(
+            db,
+            current_user,
+            current_password=payload.current_password,
+            new_password=payload.new_password,
+        )
+    except AuthError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    tokens = issue_tokens(current_user, next_version)
+    _set_refresh_cookie(response, tokens.refresh_token, secure=_is_secure_request(request))
+    await record_audit_event(
+        db,
+        action="auth.password_change",
+        target=current_user.username,
+        user_id=current_user.id,
+        request=request,
+        success=True,
+    )
+    remaining = (
+        await count_unused_recovery_codes(db, current_user.id)
+        if current_user.totp_secret
+        else 0
+    )
+    return AuthSuccessResponse(
+        access_token=tokens.access_token,
+        expires_in=tokens.expires_in,
+        user=AuthUserResponse(
+            **serialize_auth_user(current_user),
+            recovery_codes_remaining=remaining,
+        ),
+    )
 
 
 @router.post("/2fa/setup", response_model=TwoFactorSetupResponse)
@@ -331,8 +420,20 @@ async def verify_two_factor(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     _totp_limiter.reset(rate_key)
-    auth_user = AuthUserResponse(**serialize_auth_user(current_user))
     if outcome == "enabled":
+        recovery_codes = await generate_recovery_codes(db, current_user.id)
+        await record_audit_event(
+            db,
+            action="auth.2fa_enable",
+            target=current_user.username,
+            user_id=current_user.id,
+            request=request,
+            success=True,
+        )
+        auth_user = AuthUserResponse(
+            **serialize_auth_user(current_user),
+            recovery_codes_remaining=len(recovery_codes),
+        )
         refresh_version = await get_refresh_version(db, current_user.id)
         tokens = issue_tokens(current_user, refresh_version)
         _set_refresh_cookie(response, tokens.refresh_token, secure=_is_secure_request(request))
@@ -343,13 +444,96 @@ async def verify_two_factor(
             token_type="bearer",
             expires_in=tokens.expires_in,
             user=auth_user,
+            recovery_codes=recovery_codes,
         )
 
+    remaining = (
+        await count_unused_recovery_codes(db, current_user.id)
+        if current_user.totp_secret
+        else 0
+    )
     return TwoFactorVerifyResponse(
         status=outcome,
         two_factor_enabled=bool(current_user.totp_secret),
-        user=auth_user,
+        user=AuthUserResponse(
+            **serialize_auth_user(current_user),
+            recovery_codes_remaining=remaining,
+        ),
     )
+
+
+@router.post("/2fa/disable", response_model=AuthSuccessResponse)
+async def disable_two_factor_endpoint(
+    payload: TwoFactorDisableRequest,
+    response: Response,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_current_user),
+) -> AuthSuccessResponse:
+    """Disable 2FA after verifying current password and a TOTP or recovery code."""
+    rate_key = _client_key(request, f"totp-{current_user.id}")
+    _totp_limiter.check(rate_key)
+    try:
+        next_version = await disable_two_factor(
+            db,
+            current_user,
+            password=payload.password,
+            code=payload.code,
+        )
+    except AuthError as exc:
+        _totp_limiter.record_failure(rate_key)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    _totp_limiter.reset(rate_key)
+    await record_audit_event(
+        db,
+        action="auth.2fa_disable",
+        target=current_user.username,
+        user_id=current_user.id,
+        request=request,
+        success=True,
+    )
+    tokens = issue_tokens(current_user, next_version)
+    _set_refresh_cookie(response, tokens.refresh_token, secure=_is_secure_request(request))
+    return AuthSuccessResponse(
+        access_token=tokens.access_token,
+        expires_in=tokens.expires_in,
+        user=AuthUserResponse(**serialize_auth_user(current_user), recovery_codes_remaining=0),
+    )
+
+
+@router.post("/2fa/recovery-codes/regenerate", response_model=RecoveryCodesResponse)
+async def regenerate_recovery_codes(
+    payload: TwoFactorDisableRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_current_user),
+) -> RecoveryCodesResponse:
+    """Regenerate single-use 2FA recovery codes after password + TOTP verification."""
+    if not current_user.totp_secret:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Two-factor authentication is not enabled.",
+        )
+    rate_key = _client_key(request, f"totp-{current_user.id}")
+    _totp_limiter.check(rate_key)
+
+    pw_ok = await asyncio.to_thread(verify_password, payload.password, current_user.password)
+    if not pw_ok:
+        _totp_limiter.record_failure(rate_key)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect.",
+        )
+    try:
+        await verify_or_enable_two_factor(db, current_user, payload.code)
+    except AuthError as exc:
+        _totp_limiter.record_failure(rate_key)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    _totp_limiter.reset(rate_key)
+    codes = await generate_recovery_codes(db, current_user.id)
+    return RecoveryCodesResponse(recovery_codes=codes)
 
 
 def _is_secure_request(request: Request) -> bool:

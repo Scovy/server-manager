@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import secrets
 import time
 from typing import Any, Literal
 from uuid import uuid4
@@ -12,10 +13,11 @@ from uuid import uuid4
 import bcrypt
 import jwt
 import pyotp
-from sqlalchemy import func, insert, literal, select
+from sqlalchemy import delete, func, insert, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.models.recovery_code import UserRecoveryCode
 from app.models.setting import Setting
 from app.models.user import User
 from app.services.setup_service import SETUP_INITIALIZED_KEY
@@ -27,6 +29,8 @@ REFRESH_COOKIE_PATH = "/api/auth"
 REFRESH_VERSION_PREFIX = "auth_refresh_version_user_"
 PENDING_TOTP_PREFIX = "auth_pending_totp_user_"
 LAST_TOTP_STEP_PREFIX = "auth_totp_last_step_user_"
+RECOVERY_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+RECOVERY_CODE_COUNT = 8
 
 # Pre-computed dummy hash for constant-time login failure when username doesn't exist.
 _DUMMY_BCRYPT_HASH = bcrypt.hashpw(b"homelab-dummy-timing-guard", bcrypt.gensalt()).decode("utf-8")
@@ -222,15 +226,22 @@ async def authenticate_login(
         raise AuthError("Invalid username or password.")
 
     if user.totp_secret:
-        normalized_code = _normalize_totp_code(totp_code or "")
-        if not normalized_code:
+        raw_code = (totp_code or "").strip()
+        if not raw_code:
             return LoginResult(
                 user=user,
                 two_factor_required=True,
             )
 
-        if not await _consume_totp_code(db, user.id, user.totp_secret, normalized_code):
-            raise AuthError("Invalid two-factor authentication code.")
+        normalized_totp = _normalize_totp_code(raw_code)
+        totp_ok = (
+            len(normalized_totp) == 6
+            and await _consume_totp_code(db, user.id, user.totp_secret, normalized_totp)
+        )
+        if not totp_ok:
+            recovery_ok = await consume_recovery_code(db, user.id, raw_code)
+            if not recovery_ok:
+                raise AuthError("Invalid two-factor authentication code.")
 
     return LoginResult(user=user, two_factor_required=False)
 
@@ -380,3 +391,111 @@ async def _clear_pending_totp(db: AsyncSession, user_id: int) -> None:
 async def count_users(db: AsyncSession) -> int:
     row = await db.execute(select(func.count(User.id)))
     return int(row.scalar_one())
+
+
+def _normalize_recovery_code(code: str) -> str:
+    return "".join(ch for ch in code.strip().upper() if ch.isalnum())
+
+
+def _generate_plain_recovery_codes(count: int = RECOVERY_CODE_COUNT) -> list[str]:
+    codes: list[str] = []
+    for _ in range(count):
+        part1 = "".join(secrets.choice(RECOVERY_CODE_ALPHABET) for _ in range(4))
+        part2 = "".join(secrets.choice(RECOVERY_CODE_ALPHABET) for _ in range(4))
+        codes.append(f"{part1}-{part2}")
+    return codes
+
+
+async def clear_recovery_codes(db: AsyncSession, user_id: int) -> None:
+    await db.execute(delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user_id))
+
+
+async def generate_recovery_codes(db: AsyncSession, user_id: int) -> list[str]:
+    """Replace any existing recovery codes with a fresh set of single-use codes."""
+    await clear_recovery_codes(db, user_id)
+    plain_codes = _generate_plain_recovery_codes()
+    hashes = await asyncio.to_thread(
+        lambda: [hash_password(_normalize_recovery_code(c)) for c in plain_codes]
+    )
+    for digest in hashes:
+        db.add(UserRecoveryCode(user_id=user_id, code_hash=digest))
+    return plain_codes
+
+
+async def count_unused_recovery_codes(db: AsyncSession, user_id: int) -> int:
+    row = await db.execute(
+        select(func.count(UserRecoveryCode.id)).where(
+            UserRecoveryCode.user_id == user_id,
+            UserRecoveryCode.used_at.is_(None),
+        )
+    )
+    return int(row.scalar_one())
+
+
+async def consume_recovery_code(db: AsyncSession, user_id: int, raw_code: str) -> bool:
+    """Verify and consume a single-use recovery code if valid."""
+    normalized = _normalize_recovery_code(raw_code)
+    if len(normalized) < 8:
+        return False
+
+    result = await db.execute(
+        select(UserRecoveryCode).where(
+            UserRecoveryCode.user_id == user_id,
+            UserRecoveryCode.used_at.is_(None),
+        )
+    )
+    candidates = list(result.scalars().all())
+    for item in candidates:
+        matched = await asyncio.to_thread(verify_password, normalized, item.code_hash)
+        if matched:
+            item.used_at = datetime.utcnow()
+            return True
+    return False
+
+
+async def change_user_password(
+    db: AsyncSession,
+    user: User,
+    *,
+    current_password: str,
+    new_password: str,
+) -> int:
+    """Verify current password, update bcrypt hash, and rotate refresh version."""
+    ok = await asyncio.to_thread(verify_password, current_password, user.password)
+    if not ok:
+        raise AuthError("Current password is incorrect.")
+    if len(new_password) < 8:
+        raise AuthError("New password must be at least 8 characters long.")
+    user.password = await asyncio.to_thread(hash_password, new_password)
+    return await bump_refresh_version(db, user.id)
+
+
+async def disable_two_factor(
+    db: AsyncSession,
+    user: User,
+    *,
+    password: str,
+    code: str,
+) -> int:
+    """Disable 2FA after confirming password and a valid TOTP or recovery code."""
+    if not user.totp_secret:
+        raise AuthError("Two-factor authentication is not enabled.")
+    pw_ok = await asyncio.to_thread(verify_password, password, user.password)
+    if not pw_ok:
+        raise AuthError("Current password is incorrect.")
+
+    raw_code = code.strip()
+    normalized_totp = _normalize_totp_code(raw_code)
+    totp_ok = (
+        len(normalized_totp) == 6
+        and await _consume_totp_code(db, user.id, user.totp_secret, normalized_totp)
+    )
+    if not totp_ok:
+        recovery_ok = await consume_recovery_code(db, user.id, raw_code)
+        if not recovery_ok:
+            raise AuthError("Invalid two-factor authentication or recovery code.")
+
+    user.totp_secret = None
+    await _clear_pending_totp(db, user.id)
+    await clear_recovery_codes(db, user.id)
+    return await bump_refresh_version(db, user.id)
