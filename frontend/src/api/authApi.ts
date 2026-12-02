@@ -7,6 +7,7 @@ import type {
   TwoFactorSetupResponse,
   TwoFactorVerifyResponse,
 } from '../types/auth';
+import { extractErrorMessage } from './client';
 
 const BASE = '/api/auth';
 const ACCESS_TOKEN_STORAGE_KEY = 'homelab_access_token';
@@ -14,19 +15,18 @@ export const SESSION_ENDED = 'homelab:session-ended';
 let pendingRefresh: Promise<AuthSuccessResponse | null> | undefined;
 let sessionGeneration = 0;
 
-function getErrorMessage(payload: unknown, fallback: string): string {
-  if (!payload || typeof payload !== 'object') return fallback;
-  const detail = (payload as { detail?: unknown }).detail;
-  if (typeof detail === 'string' && detail.trim()) return detail;
-  const message = (payload as { message?: unknown }).message;
-  if (typeof message === 'string' && message.trim()) return message;
-  return fallback;
+class HttpStatusError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
 }
 
 async function parseJson<T>(res: Response, fallback: string): Promise<T> {
   if (!res.ok) {
     const payload = await res.json().catch(() => ({}));
-    throw new Error(getErrorMessage(payload, fallback));
+    throw new HttpStatusError(res.status, extractErrorMessage(payload, fallback));
   }
   return res.json() as Promise<T>;
 }
@@ -34,6 +34,20 @@ async function parseJson<T>(res: Response, fallback: string): Promise<T> {
 function authHeader(): HeadersInit {
   const token = getStoredAccessToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+function isTokenUsable(token: string | null, leewaySeconds = 30): boolean {
+  if (!token) return false;
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const normalized = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const decoded = JSON.parse(window.atob(normalized)) as { exp?: unknown };
+    if (typeof decoded.exp !== 'number') return false;
+    return decoded.exp - leewaySeconds > Date.now() / 1000;
+  } catch {
+    return false;
+  }
 }
 
 export function getStoredAccessToken(): string | null {
@@ -57,25 +71,35 @@ export async function login(payload: LoginRequest): Promise<LoginResponse> {
   });
   const data = await parseJson<LoginResponse>(res, 'Failed to sign in.');
   if (data.status === 'ok') {
+    // Invalidate any stale in-flight refresh from before login so its 401
+    // cannot clear the freshly established session.
+    sessionGeneration++;
     setStoredAccessToken(data.access_token);
   }
   return data;
 }
 
-export async function createInitialAdmin(payload: InitialAdminCreateRequest): Promise<AuthSuccessResponse> {
+export async function createInitialAdmin(
+  payload: InitialAdminCreateRequest,
+): Promise<AuthSuccessResponse> {
   const res = await fetch(`${BASE}/bootstrap`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
     body: JSON.stringify(payload),
   });
-  const data = await parseJson<AuthSuccessResponse>(res, 'Failed to create the initial admin account.');
+  const data = await parseJson<AuthSuccessResponse>(
+    res,
+    'Failed to create the initial admin account.',
+  );
+  sessionGeneration++;
   setStoredAccessToken(data.access_token);
   return data;
 }
 
 export function refreshSession(): Promise<AuthSuccessResponse | null> {
-  pendingRefresh ??= requestRefresh(sessionGeneration).finally(() => {
+  const gen = sessionGeneration;
+  pendingRefresh ??= requestRefresh(gen).finally(() => {
     pendingRefresh = undefined;
   });
   return pendingRefresh;
@@ -100,7 +124,10 @@ async function requestRefresh(generation: number): Promise<AuthSuccessResponse |
   return data;
 }
 
-export async function authenticatedFetch(url: string | URL, init: RequestInit = {}): Promise<Response> {
+export async function authenticatedFetch(
+  url: string | URL,
+  init: RequestInit = {},
+): Promise<Response> {
   if (new URL(url, window.location.href).origin !== window.location.origin) {
     throw new Error('Management requests must use the panel origin.');
   }
@@ -109,24 +136,32 @@ export async function authenticatedFetch(url: string | URL, init: RequestInit = 
     if (token) headers.set('Authorization', `Bearer ${token}`);
     return fetch(url, { ...init, headers });
   };
+  const generation = sessionGeneration;
   const token = getStoredAccessToken();
   const response = await send(token);
   if (response.status !== 401 || init.signal?.aborted) return response;
+  if (generation !== sessionGeneration) return response;
 
   const current = getStoredAccessToken();
-  if (!current) return response;
-  const renewed = current !== token ? current : (await refreshSession())?.access_token;
+  const renewed =
+    current && current !== token ? current : (await refreshSession())?.access_token;
   return renewed ? send(renewed) : response;
 }
 
 export async function openAdminSocket(path: string, signal: AbortSignal): Promise<WebSocket> {
-  const session = await refreshSession();
-  signal.throwIfAborted();
-  if (!session) throw new Error('Sign in to connect.');
+  let accessToken = getStoredAccessToken();
+  if (!isTokenUsable(accessToken)) {
+    const session = await refreshSession();
+    signal.throwIfAborted();
+    if (!session) throw new Error('Sign in to connect.');
+    accessToken = session.access_token;
+  } else {
+    signal.throwIfAborted();
+  }
   const url = new URL(path, window.location.origin);
   if (url.origin !== window.location.origin) throw new Error('Invalid stream origin.');
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  return new WebSocket(url, ['homelab.v1', session.access_token]);
+  return new WebSocket(url, ['homelab.v1', accessToken!]);
 }
 
 export async function fetchCurrentUser(): Promise<AuthUser> {
@@ -144,8 +179,14 @@ export async function restoreSession(): Promise<AuthUser | null> {
   if (existingToken) {
     try {
       return await fetchCurrentUser();
-    } catch {
-      clearStoredAccessToken();
+    } catch (err) {
+      if (err instanceof HttpStatusError && (err.status === 401 || err.status === 403)) {
+        clearStoredAccessToken();
+      } else {
+        // Transient network / 503 error — keep stored token and try refresh gracefully.
+        const refreshed = await refreshSession().catch(() => null);
+        return refreshed?.user ?? null;
+      }
     }
   }
 
@@ -166,10 +207,12 @@ export async function logout(): Promise<void> {
   }
 }
 
-export async function setupTwoFactor(): Promise<TwoFactorSetupResponse> {
+export async function setupTwoFactor(password?: string): Promise<TwoFactorSetupResponse> {
   const res = await authenticatedFetch(`${BASE}/2fa/setup`, {
     method: 'POST',
+    headers: password ? { 'Content-Type': 'application/json' } : undefined,
     credentials: 'include',
+    body: password ? JSON.stringify({ password }) : undefined,
   });
   return parseJson<TwoFactorSetupResponse>(res, 'Failed to setup two-factor authentication.');
 }
@@ -185,6 +228,7 @@ export async function verifyTwoFactor(code: string): Promise<TwoFactorVerifyResp
   });
   const data = await parseJson<TwoFactorVerifyResponse>(res, 'Failed to verify two-factor code.');
   if (data.access_token) {
+    sessionGeneration++;
     setStoredAccessToken(data.access_token);
   }
   return data;

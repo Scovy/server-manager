@@ -1,5 +1,12 @@
 @import '../components/ops.css';
 
+.domains-fact__inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
 /* Runtime file rows read as a ruled record, not tiles. */
 .domains-runtime__list {
   display: flex;
@@ -27,10 +34,21 @@
 }
 
 .domains-routes__table {
-  min-width: 880px;
+  min-width: 820px;
+}
+
+.domains-cert {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.domains-cert__meta {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
 }
 
 .domains-routes__notes {
   color: var(--color-text-secondary);
-  max-width: 360px;
+  max-width: 320px;
 }

@@ -79,6 +79,16 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     document.documentElement.lang = lang;
   }, [lang]);
 
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY) return;
+      const next = event.newValue;
+      setLangState(next === 'pl' || next === 'en' ? next : 'en');
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   const value = useMemo<I18n>(() => {
     const locale = lang === 'pl' ? 'pl-PL' : 'en-GB';
     return {

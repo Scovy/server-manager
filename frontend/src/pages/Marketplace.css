@@ -18,6 +18,28 @@
   font-size: var(--text-sm);
 }
 
+.marketplace-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.marketplace-installed__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.marketplace-installed__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
 /* Installed apps read as a ruled register, not tiles. */
 .marketplace-installed__list {
   display: flex;

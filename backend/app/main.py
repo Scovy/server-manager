@@ -5,6 +5,7 @@ and includes all routers. Database migrations run automatically on startup,
 and the background metrics scheduler is started during lifespan.
 """
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -27,6 +28,7 @@ from app.routers import (
     metrics,
     setup,
 )
+from app.services.docker_client import docker_client_manager
 from app.services.maintenance import MaintenanceMiddleware
 from app.services.scheduler import start_scheduler, stop_scheduler
 
@@ -35,24 +37,23 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Application lifespan handler.
-
-    On startup:
-    - Runs Alembic migrations to ensure the database schema is current.
-    - Starts the APScheduler background job that records metrics every 60 s
-      and prunes history older than 7 days.
-
-    On shutdown:
-    - Stops the scheduler gracefully.
-    """
-    # ── Startup ───────────────────────────────────────────────────────────────
-    # Start background metrics scheduler
+    """Application lifespan handler."""
+    # Start background metrics scheduler and pre-warm container summary in background.
     scheduler: AsyncIOScheduler = start_scheduler(async_session)
+    warmup_task = asyncio.create_task(metrics.broadcaster.warm_up())
 
     yield  # Application runs here
 
-    # ── Shutdown ──────────────────────────────────────────────────────────────
+    # Graceful shutdown
+    if not warmup_task.done():
+        warmup_task.cancel()
+        try:
+            await warmup_task
+        except asyncio.CancelledError:
+            pass
+    await metrics.broadcaster.shutdown()
     stop_scheduler(scheduler)
+    docker_client_manager.reset()
     logger.info("Shutting down Homelab Dashboard...")
 
 
@@ -70,7 +71,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS middleware — required for frontend dev server (Vite on port 5173)
+# Register MaintenanceMiddleware BEFORE CORSMiddleware so CORS is outermost and
+# attaches Access-Control-Allow-* headers even to 503 Maintenance responses.
+app.add_middleware(MaintenanceMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
@@ -79,13 +82,23 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configure logging
-app.add_middleware(MaintenanceMiddleware)
-
+# Configure logging without flooding Docker logs with low-level driver spam.
 logging.basicConfig(
     level=logging.DEBUG if settings.DEBUG else logging.INFO,
     format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
 )
+for noisy_logger in (
+    "aiosqlite",
+    "urllib3",
+    "httpcore",
+    "httpx",
+    "sqlalchemy.engine",
+    "apscheduler.executors.default",
+    "docker.utils.config",
+    "docker.auth",
+    "tzlocal",
+):
+    logging.getLogger(noisy_logger).setLevel(logging.WARNING)
 
 # Include routers
 app.include_router(health.router)

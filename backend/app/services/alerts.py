@@ -81,7 +81,7 @@ class ThresholdAlerts:
                     "content": "**Homelab Dashboard Alert**\n" + "\n".join(new)
                 })
                 response.raise_for_status()
-        except httpx.HTTPError:
+        except (httpx.HTTPError, httpx.InvalidURL):
             logger.warning("Alert delivery failed. The next sample will retry active alerts.")
             return
         self.delivered.update(exceeded)

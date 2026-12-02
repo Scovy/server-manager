@@ -148,16 +148,36 @@ def _upsert_env_value(env_path: Path, key: str, value: str) -> None:
     env_path.write_text("\n".join(updated_lines).rstrip() + "\n", encoding="utf-8")
 
 
-def _render_caddy_globals(acme_email: str, acme_ca: str) -> str:
-    return "\n".join(
-        [
-            "{",
-            f"    email {acme_email}",
-            f"    acme_ca {acme_ca}",
-            "}",
-            "",
-        ]
-    )
+def _render_caddy_globals(
+    acme_email: str,
+    acme_ca: str,
+    acme_dns_provider: str | None = None,
+) -> str:
+    provider = (
+        acme_dns_provider
+        if acme_dns_provider is not None
+        else os.getenv("CADDY_ACME_DNS_PROVIDER", "")
+    ).strip().lower()
+
+    lines = [
+        "{",
+        f"    email {acme_email}",
+        f"    acme_ca {acme_ca}",
+    ]
+    if provider == "porkbun":
+        lines.extend(
+            [
+                "    acme_dns porkbun {",
+                "        api_key {env.PORKBUN_API_KEY}",
+                "        api_secret_key {env.PORKBUN_API_SECRET_KEY}",
+                "    }",
+            ]
+        )
+    elif provider == "cloudflare":
+        lines.append("    acme_dns cloudflare {env.CLOUDFLARE_API_TOKEN}")
+
+    lines.extend(["}", ""])
+    return "\n".join(lines)
 
 
 def _render_caddy_site(domain: str, https_enabled: bool) -> str:
@@ -171,8 +191,15 @@ def _render_caddy_site(domain: str, https_enabled: bool) -> str:
     return "\n".join(
         [
             f"{site_address} {{",
+            "    handle /api/containers/*/logs {",
+            "        reverse_proxy backend:8000 {",
+            "            flush_interval -1",
+            "        }",
+            "    }",
+            "",
             "    handle /api/* {",
             "        reverse_proxy backend:8000",
+            "        encode gzip zstd",
             "    }",
             "",
             "    handle /ws/* {",
@@ -181,10 +208,9 @@ def _render_caddy_site(domain: str, https_enabled: bool) -> str:
             "",
             "    handle {",
             "        reverse_proxy frontend:3000",
+            "        encode gzip zstd",
             "    }",
             *tls_lines,
-            "",
-            "    encode gzip zstd",
             "}",
             "",
         ]
@@ -216,8 +242,15 @@ def _restart_caddy_container() -> tuple[str, str]:
     client = docker.from_env()
     try:
         container = client.containers.get(container_name)
+        # Prefer graceful `caddy reload` so the setup handover HTTP response is not
+        # interrupted; fall back to container.restart() only if reload fails.
+        reload_res = container.exec_run(
+            ["sh", "-lc", "caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile"]
+        )
+        if getattr(reload_res, "exit_code", 1) == 0:
+            return ("applied", f"Reloaded container {container_name} with updated domain/SSL config.")
         container.restart(timeout=20)
-        return ("applied", f"Reloaded container {container_name} with updated domain/SSL config.")
+        return ("applied", f"Restarted container {container_name} with updated domain/SSL config.")
     except NotFound:
         return ("skipped", f"Caddy container '{container_name}' was not found. Config saved only.")
     except DockerException as exc:
@@ -259,16 +292,16 @@ def run_preflight(payload: SetupPayload) -> SetupPreflightResult:
     domain = _normalize_domain(payload.domain)
     local_https_target = _is_local_or_ip_target(domain)
 
-    if payload.enable_https:
-        if not domain:
-            errors.append(
-                SetupIssue(
-                    code="invalid_domain",
-                    message="Domain cannot be empty when HTTPS is enabled.",
-                    field="domain",
-                )
+    if any(ch in domain for ch in ("\r", "\n", " ", "\t", "{", "}")) or not domain:
+        errors.append(
+            SetupIssue(
+                code="invalid_domain",
+                message="Domain must be a valid hostname or IP address without spaces.",
+                field="domain",
             )
-        elif local_https_target:
+        )
+    elif payload.enable_https:
+        if local_https_target:
             checks.append(
                 SetupCheck(
                     "domain_format",
@@ -297,7 +330,25 @@ def run_preflight(payload: SetupPayload) -> SetupPreflightResult:
         else:
             checks.append(SetupCheck("domain_format", "pass", "Domain format looks valid."))
     else:
-        checks.append(SetupCheck("domain_format", "pass", "HTTP mode enabled for local setup."))
+        if not local_https_target and not DOMAIN_PATTERN.fullmatch(domain):
+            errors.append(
+                SetupIssue(
+                    code="invalid_domain",
+                    message="Domain format is invalid.",
+                    field="domain",
+                )
+            )
+        else:
+            checks.append(SetupCheck("domain_format", "pass", "HTTP mode enabled for local setup."))
+
+    if any("\n" in origin or "\r" in origin for origin in payload.cors_origins):
+        errors.append(
+            SetupIssue(
+                code="invalid_cors",
+                message="CORS origins cannot contain newline characters.",
+                field="cors_origins",
+            )
+        )
 
     if not EMAIL_PATTERN.fullmatch(payload.acme_email.strip()):
         errors.append(

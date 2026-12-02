@@ -1,22 +1,15 @@
 /**
- * Homelab Dashboard — Application Root
+ * Root Application Component.
  *
- * Sets up React Router with the following route structure:
- * - /login — Authentication page (no sidebar)
- * - /dashboard — Main dashboard with system metrics
- * - /containers — Docker container management
- * - /docker-resources — Docker volumes and networks management
- * - /marketplace — App marketplace (placeholder)
- * - /domains — Domain and SSL management (placeholder)
- * - /backup — Backup & Restore
- * - /security — Security: two-factor authentication management
- * - /settings — Settings index linking to existing configuration surfaces
+ * Sets up:
+ * - TanStack Query client for server state caching
+ * - React Router with protected MainLayout and public auth/setup routes
  */
 
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './auth/AuthContext';
-import { LanguageProvider, EnUntilTranslated, useI18n } from './i18n/LanguageProvider';
+import { LanguageProvider, useI18n } from './i18n/LanguageProvider';
 import MainLayout from './layouts/MainLayout';
 import { fetchSetupStatus } from './api/setupApi';
 import Login from './pages/Login';
@@ -36,8 +29,7 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: 1,
-      refetchOnWindowFocus: false,
-      staleTime: 30_000, // 30 seconds
+      staleTime: 30_000,
     },
   },
 });
@@ -54,12 +46,10 @@ export default function App() {
   );
 }
 
-/** Boot plates stay English until localized; mark them under a Polish page. */
 function Boot({ role, children }: { role?: 'status'; children: React.ReactNode }) {
-  const { lang } = useI18n();
   return (
     <div className="boot">
-      <div className="boot__plate" role={role} lang={lang === 'pl' ? 'en' : undefined}>
+      <div className="boot__plate" role={role}>
         {children}
       </div>
     </div>
@@ -68,16 +58,18 @@ function Boot({ role, children }: { role?: 'status'; children: React.ReactNode }
 
 function AppRoutes() {
   const { user, loading: authLoading } = useAuth();
+  const { dict } = useI18n();
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['setup-status'],
     queryFn: fetchSetupStatus,
+    retry: 1,
   });
 
   if (isLoading) {
     return (
       <Boot role="status">
         <p className="boot__wordmark">Homelab Dashboard</p>
-        <p className="boot__message">Checking setup status...</p>
+        <p className="boot__message">{dict.bootCheckingSetup}</p>
       </Boot>
     );
   }
@@ -85,25 +77,25 @@ function AppRoutes() {
   if (error) {
     return (
       <Boot>
-        <h1 className="boot__title">Setup status unavailable</h1>
+        <h1 className="boot__title">{dict.bootSetupUnavailable}</h1>
         <p className="boot__message" role="alert">
-          {error instanceof Error ? error.message : 'Could not reach backend setup endpoint.'}
+          {error instanceof Error ? error.message : dict.bootSetupUnavailable}
         </p>
         <button className="btn btn-primary" onClick={() => void refetch()}>
-          Retry
+          {dict.commonRetry}
         </button>
       </Boot>
     );
   }
 
-  const initialized = Boolean(data?.initialized);
-  const needsAdminSetup = Boolean(data?.needs_admin_setup);
+  const initialized = data?.initialized ?? false;
+  const needsAdminSetup = data?.needs_admin_setup ?? false;
 
   if (initialized && authLoading) {
     return (
       <Boot role="status">
         <p className="boot__wordmark">Homelab Dashboard</p>
-        <p className="boot__message">Restoring session...</p>
+        <p className="boot__message">{dict.bootRestoringSession}</p>
       </Boot>
     );
   }
@@ -112,23 +104,32 @@ function AppRoutes() {
     <BrowserRouter>
       {!initialized ? (
         <Routes>
-          <Route path="/setup" element={<EnUntilTranslated><SetupWizard onInitialized={async () => {
-            await refetch();
-          }} /></EnUntilTranslated>} />
+          <Route
+            path="/setup"
+            element={
+              <SetupWizard
+                onInitialized={async () => {
+                  await refetch();
+                }}
+              />
+            }
+          />
           <Route path="*" element={<Navigate to="/setup" replace />} />
         </Routes>
       ) : (
         <Routes>
-          {/* Auth routes — no sidebar */}
+          <Route path="/setup" element={<Navigate to={needsAdminSetup ? '/create-account' : '/dashboard'} replace />} />
           <Route
             path="/create-account"
             element={
               user ? (
                 <Navigate to="/dashboard" replace />
               ) : needsAdminSetup ? (
-                <EnUntilTranslated><CreateAccount onCreated={async () => {
-                  await refetch();
-                }} /></EnUntilTranslated>
+                <CreateAccount
+                  onCreated={async () => {
+                    await refetch();
+                  }}
+                />
               ) : (
                 <Navigate to="/login" replace />
               )
@@ -142,12 +143,11 @@ function AppRoutes() {
               ) : needsAdminSetup ? (
                 <Navigate to="/create-account" replace />
               ) : (
-                <EnUntilTranslated><Login /></EnUntilTranslated>
+                <Login />
               )
             }
           />
 
-          {/* App routes — authenticated + with sidebar layout */}
           <Route element={<ProtectedLayout />}>
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/containers" element={<Containers />} />
@@ -159,11 +159,8 @@ function AppRoutes() {
             <Route path="/settings" element={<Settings />} />
           </Route>
 
-          {/* Default redirect */}
-          <Route
-            path="*"
-            element={<Navigate to={user ? '/dashboard' : needsAdminSetup ? '/create-account' : '/login'} replace />}
-          />
+          <Route path="/" element={<Navigate to={needsAdminSetup ? '/create-account' : '/dashboard'} replace />} />
+          <Route path="*" element={<Navigate to={needsAdminSetup ? '/create-account' : '/dashboard'} replace />} />
         </Routes>
       )}
     </BrowserRouter>
@@ -173,18 +170,18 @@ function AppRoutes() {
 function ProtectedLayout() {
   const { user, loading } = useAuth();
   const location = useLocation();
-  const { lang } = useI18n();
+  const { dict } = useI18n();
 
   if (loading) {
     return (
       <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '1rem' }}>
-        <div className="card" lang={lang === 'pl' ? 'en' : undefined}>Restoring session...</div>
+        <div className="card">{dict.bootRestoringSession}</div>
       </div>
     );
   }
 
   if (!user) {
-    return <Navigate to="/login" replace state={{ from: location }} />;
+    return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
   return <MainLayout />;

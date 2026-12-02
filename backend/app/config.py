@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     # Metrics
     METRICS_WS_INTERVAL_SECONDS: float = 0.8
     METRICS_CONTAINER_REFRESH_SECONDS: float = 3.0
+    ALLOW_PRIVATE_WEBHOOKS: bool = False
 
     @field_validator("JWT_SECRET")
     @classmethod
@@ -62,8 +63,8 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> list[str]:
-        """Parse comma-separated CORS origins into a list."""
-        return [origin.strip() for origin in self.CORS_ORIGINS.split(",")]
+        """Parse comma-separated CORS origins into a non-empty list."""
+        return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
 
 
 settings = Settings()

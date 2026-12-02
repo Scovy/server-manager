@@ -21,14 +21,14 @@ import docker
 from docker.errors import APIError, DockerException, NotFound
 
 from app.config import settings
-from app.services.docker_mounts import panel_data_volume
+from app.services.docker_mounts import backend_container, panel_data_volume
 from app.services.marketplace_service import (
     MarketplaceVolumeSpec,
     _deploy_with_docker_sdk,
     get_template,
 )
 from app.services.restore_transaction import Change, RestoreTransaction
-from app.services.setup_service import resolve_env_paths
+from app.services.setup_service import apply_runtime_handover, resolve_env_paths
 
 
 class BackupService:
@@ -103,12 +103,17 @@ class BackupService:
         payload.sort(key=lambda row: row["updated_at"], reverse=True)
         return payload
 
-    def delete_backup(self, filename: str) -> None:
-        """Delete one archive by filename."""
+    def get_backup_path(self, filename: str) -> Path:
+        """Resolve and validate one archive path for download."""
         safe_name = self._validate_archive_name(filename)
         target = self._backup_dir / safe_name
         if not target.exists() or not target.is_file():
             raise ValueError("Backup not found")
+        return target
+
+    def delete_backup(self, filename: str) -> None:
+        """Delete one archive by filename."""
+        target = self.get_backup_path(filename)
         target.unlink()
 
     def restore_backup(self, archive_path: Path) -> dict[str, Any]:
@@ -158,6 +163,13 @@ class BackupService:
                     restored["volumes"] = self._prepare_volumes(extract_root, manifest,
                                                                txn, resources)
                 txn.apply()
+
+            # Reload Caddy if any Caddy configuration file was restored.
+            if any("caddy" in str(path).lower() for path in restored["config_files"]):
+                try:
+                    apply_runtime_handover()
+                except Exception:
+                    pass
 
             marketplace_restore: dict[str, list[str]] = {"restored": [], "errors": []}
             if restored["database"] and restored["apps_dir"]:
@@ -240,7 +252,12 @@ class BackupService:
         target_dir = stage_root / target_rel
         if target_dir.exists():
             shutil.rmtree(target_dir)
-        shutil.copytree(source_apps, target_dir)
+        shutil.copytree(
+            source_apps,
+            target_dir,
+            symlinks=True,
+            ignore=shutil.ignore_patterns(".locks", ".deploy-*"),
+        )
 
         for file in target_dir.rglob("*"):
             if file.is_file():
@@ -360,12 +377,21 @@ class BackupService:
         if not entries:
             return []
         image = self._resolve_volume_helper_image(client)
+        self_container_id: str | None = None
+        try:
+            self_container_id = str(backend_container(client).id)
+        except Exception:
+            self_container_id = None
         paused = set()
         for name in entries:
             for container in client.containers.list(filters={"volume": name}):
                 if container.id in paused or container.status != "running":
                     continue
-                if container.id.startswith(os.environ.get("HOSTNAME", "") or "!"):
+                is_self = (
+                    (self_container_id is not None and container.id == self_container_id)
+                    or container.id.startswith(os.environ.get("HOSTNAME", "") or "!")
+                )
+                if is_self:
                     raise ValueError("Cannot pause the backend during restore")
                 container.pause()
                 resources.callback(container.unpause)

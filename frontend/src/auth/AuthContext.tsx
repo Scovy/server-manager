@@ -15,6 +15,7 @@ import type { AuthSuccessResponse, AuthUser } from '../types/auth';
 interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
+  signingOut: boolean;
   establishSession: (payload: AuthSuccessResponse) => void;
   signOut: () => Promise<void>;
   reloadSession: () => Promise<void>;
@@ -26,6 +27,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [signingOut, setSigningOut] = useState(false);
 
   const reloadSession = useCallback(async () => {
     setLoading(true);
@@ -53,12 +55,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    setLoading(true);
+    setSigningOut(true);
     try {
       await logout();
       setUser(null);
     } finally {
-      setLoading(false);
+      setSigningOut(false);
     }
   }, []);
 
@@ -66,11 +68,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       user,
       loading,
+      signingOut,
       establishSession,
       signOut,
       reloadSession,
     }),
-    [establishSession, loading, reloadSession, signOut, user],
+    [establishSession, loading, reloadSession, signOut, signingOut, user],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

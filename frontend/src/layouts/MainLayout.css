@@ -295,6 +295,7 @@
 .layout--collapsed .rail__group-title,
 .layout--collapsed .rail__label,
 .layout--collapsed .rail__lang-label,
+.layout--collapsed .rail__signout-label,
 .layout--collapsed .rail__user,
 .layout--collapsed .rail__issue {
   position: absolute;
@@ -338,6 +339,13 @@
 .layout--collapsed .rail__signout {
   justify-content: center;
   padding-inline: 0;
+  gap: 0;
+}
+
+.layout--collapsed .rail__lang-select {
+  padding: 0 0.25rem;
+  font-size: 0.72rem;
+  text-align: center;
 }
 
 .layout--collapsed .rail__footer {

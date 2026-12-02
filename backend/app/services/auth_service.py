@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import time
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -24,6 +26,10 @@ REFRESH_COOKIE_PATH = "/api/auth"
 
 REFRESH_VERSION_PREFIX = "auth_refresh_version_user_"
 PENDING_TOTP_PREFIX = "auth_pending_totp_user_"
+LAST_TOTP_STEP_PREFIX = "auth_totp_last_step_user_"
+
+# Pre-computed dummy hash for constant-time login failure when username doesn't exist.
+_DUMMY_BCRYPT_HASH = bcrypt.hashpw(b"homelab-dummy-timing-guard", bcrypt.gensalt()).decode("utf-8")
 
 
 class AuthError(ValueError):
@@ -127,11 +133,45 @@ def build_totp_uri(secret: str, username: str) -> str:
     return pyotp.TOTP(secret).provisioning_uri(name=username, issuer_name=settings.APP_NAME)
 
 
-def verify_totp_code(secret: str, code: str) -> bool:
+def _matched_totp_step(secret: str, code: str) -> int | None:
+    """Return the matched 30s TOTP time-step within valid_window=1, or None."""
     normalized = _normalize_totp_code(code)
     if not normalized:
+        return None
+    totp = pyotp.TOTP(secret)
+    now_step = int(time.time()) // totp.interval
+    for offset in (-1, 0, 1):
+        step = now_step + offset
+        if totp.verify(normalized, for_time=step * totp.interval, valid_window=0):
+            return step
+    return None
+
+
+def verify_totp_code(secret: str, code: str) -> bool:
+    return _matched_totp_step(secret, code) is not None
+
+
+async def _consume_totp_code(db: AsyncSession, user_id: int, secret: str, code: str) -> bool:
+    """Verify TOTP code and reject replay within the same 30s time-step."""
+    matched_step = _matched_totp_step(secret, code)
+    if matched_step is None:
         return False
-    return bool(pyotp.TOTP(secret).verify(normalized, valid_window=1))
+
+    key = f"{LAST_TOTP_STEP_PREFIX}{user_id}"
+    row = await db.execute(select(Setting).where(Setting.key == key))
+    setting = row.scalar_one_or_none()
+    if setting is not None and setting.value is not None:
+        try:
+            if int(setting.value) >= matched_step:
+                return False
+        except ValueError:
+            pass
+
+    if setting is None:
+        db.add(Setting(key=key, value=str(matched_step)))
+    else:
+        setting.value = str(matched_step)
+    return True
 
 
 def serialize_auth_user(user: User) -> dict[str, Any]:
@@ -173,9 +213,12 @@ async def authenticate_login(
         total_users = await count_users(db)
         if total_users == 0:
             raise AuthError("Initial admin account has not been created yet.")
+        # Constant-time defense against username enumeration timing oracle.
+        await asyncio.to_thread(verify_password, password, _DUMMY_BCRYPT_HASH)
         raise AuthError("Invalid username or password.")
 
-    if not verify_password(password, user.password):
+    password_ok = await asyncio.to_thread(verify_password, password, user.password)
+    if not password_ok:
         raise AuthError("Invalid username or password.")
 
     if user.totp_secret:
@@ -186,7 +229,7 @@ async def authenticate_login(
                 two_factor_required=True,
             )
 
-        if not verify_totp_code(user.totp_secret, normalized_code):
+        if not await _consume_totp_code(db, user.id, user.totp_secret, normalized_code):
             raise AuthError("Invalid two-factor authentication code.")
 
     return LoginResult(user=user, two_factor_required=False)
@@ -215,8 +258,9 @@ async def create_initial_admin(
 
     # Recheck the empty-users condition inside the write so concurrent requests
     # cannot both claim the installation with different usernames.
+    hashed = await asyncio.to_thread(hash_password, password)
     first_admin = select(
-        literal(normalized_username), literal(hash_password(password)), literal("admin")
+        literal(normalized_username), literal(hashed), literal("admin")
     ).where(~select(User.id).exists())
     user = await db.scalar(insert(User).from_select(
         ["username", "password", "role"], first_admin
@@ -275,7 +319,7 @@ async def verify_or_enable_two_factor(
 
     pending = await _get_pending_totp(db, user.id)
     if pending:
-        if not verify_totp_code(pending, normalized_code):
+        if not await _consume_totp_code(db, user.id, pending, normalized_code):
             raise AuthError("Invalid two-factor authentication code.")
         user.totp_secret = pending
         await _clear_pending_totp(db, user.id)
@@ -285,7 +329,7 @@ async def verify_or_enable_two_factor(
     if not user.totp_secret:
         raise AuthError("No pending 2FA setup exists.")
 
-    if not verify_totp_code(user.totp_secret, normalized_code):
+    if not await _consume_totp_code(db, user.id, user.totp_secret, normalized_code):
         raise AuthError("Invalid two-factor authentication code.")
 
     return "verified"

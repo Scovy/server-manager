@@ -15,13 +15,14 @@ from contextlib import closing, contextmanager
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 from uuid import uuid4
 
 import docker
 from docker.errors import APIError, DockerException, NotFound
 
 from app.config import settings
+from app.services.domain_utils import is_local_target, normalize_base_domain
 
 
 class MarketplaceTemplate(TypedDict):
@@ -37,6 +38,7 @@ class MarketplaceTemplate(TypedDict):
     default_port: int
     container_port: int
     default_env: dict[str, str]
+    default_binds: NotRequired[list[str]]
 
 
 class MarketplaceDeployRequest(TypedDict):
@@ -85,7 +87,7 @@ class MarketplaceVolumeSpec(TypedDict):
     mount_path: str
 
 
-APP_NAME_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{2,40}$")
+APP_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}[a-z0-9]$")
 IPV4_PATTERN = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
 VOLUME_NAME_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,127}$")
 
@@ -132,6 +134,9 @@ _TEMPLATES: list[MarketplaceTemplate] = [
         "default_env": {
             "DOZZLE_LEVEL": "info",
         },
+        "default_binds": [
+            "/var/run/docker.sock:/var/run/docker.sock:ro",
+        ],
     },
     {
         "id": "filebrowser",
@@ -165,7 +170,7 @@ _TEMPLATES: list[MarketplaceTemplate] = [
         "image": "gitea/gitea:latest",
         "version": "latest",
         "homepage": "https://about.gitea.com",
-        "default_port": 3000,
+        "default_port": 3003,
         "container_port": 3000,
         "default_env": {
             "USER_UID": "1000",
@@ -394,7 +399,7 @@ _TEMPLATES: list[MarketplaceTemplate] = [
     },
     {
         "id": "jellyseer",
-        "name": "Jellyseer",
+        "name": "Jellyseerr",
         "description": "Request management UI for Jellyfin and Plex users.",
         "category": "Media",
         "image": "fallenbagel/jellyseerr:latest",
@@ -449,9 +454,43 @@ def get_template(template_id: str) -> MarketplaceTemplate:
     raise ValueError("Template not found")
 
 
+def _docker_published_host_ports() -> set[int]:
+    """Collect host TCP ports published by existing Docker containers."""
+    used: set[int] = set()
+    client = None
+    try:
+        client = docker.from_env()
+        for container in client.containers.list(all=True):
+            attrs = getattr(container, "attrs", None) or {}
+            bindings = (attrs.get("HostConfig") or {}).get("PortBindings") or {}
+            net_ports = (attrs.get("NetworkSettings") or {}).get("Ports") or {}
+            for port_map in (bindings, net_ports):
+                if not isinstance(port_map, dict):
+                    continue
+                for entries in port_map.values():
+                    if not isinstance(entries, list):
+                        continue
+                    for entry in entries:
+                        raw = (entry or {}).get("HostPort")
+                        if raw and str(raw).isdigit():
+                            used.add(int(raw))
+    except Exception:
+        pass
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+    return used
+
+
 def is_port_available(port: int) -> bool:
-    """Check whether a host port is available for binding."""
+    """Check whether a host port is available across Docker containers and local sockets."""
     if port < 1 or port > 65535:
+        return False
+
+    if port in _docker_published_host_ports():
         return False
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -479,6 +518,7 @@ def _render_compose(
     volumes: list[MarketplaceVolumeSpec],
     installation: str,
 ) -> str:
+    default_binds = list(template.get("default_binds") or [])
     lines = [
         f"name: homelab-{installation}",
         "services:",
@@ -493,17 +533,19 @@ def _render_compose(
         f'      com.homelab.installation: "{installation}"',
         "    ports:",
         f'      - "{host_port}:{template["container_port"]}"',
+        # Always wire .env so later edits from the Containers UI take effect even
+        # for templates whose default_env is empty.
+        ENV_FILE_REFERENCE,
     ]
-    if env:
-        # Values live in .env, not inline: Compose gives `environment` precedence
-        # over `env_file`, and inline values also undergo $-interpolation.
-        lines.append(ENV_FILE_REFERENCE)
 
-    if volumes:
+    if volumes or default_binds:
         lines.append("    volumes:")
+        for bind in default_binds:
+            lines.append(f'      - "{bind}"')
         for item in volumes:
             lines.append(f'      - "{item["name"]}:{item["mount_path"]}"')
 
+    if volumes:
         lines.append("")
         lines.append("volumes:")
         for item in volumes:
@@ -542,13 +584,15 @@ def _validate_volume_specs(volumes: list[MarketplaceVolumeSpec]) -> None:
 def _validate_deploy_request(request: MarketplaceDeployRequest) -> None:
     app_name = request["app_name"].strip()
     if not APP_NAME_PATTERN.fullmatch(app_name):
-        raise ValueError("App name must be 3-41 chars and contain only letters, numbers, _ or -")
+        raise ValueError(
+            "App name must be 3-41 lowercase letters, numbers, or hyphens (DNS-safe)"
+        )
 
     if request["host_port"] < 1 or request["host_port"] > 65535:
         raise ValueError("Host port must be between 1 and 65535")
 
     for key in request["env"]:
-        if not key or "=" in key or " " in key:
+        if not key or "=" in key or " " in key or "\n" in key or "\r" in key:
             raise ValueError(f"Invalid env key: {key}")
 
     _validate_volume_specs(request["volumes"])
@@ -584,6 +628,7 @@ def _read_pending(directory: Path) -> dict[str, str | int]:
 def preflight_deploy(
     request: MarketplacePreflightRequest,
     existing_app_names: set[str],
+    used_ports: set[int] | None = None,
 ) -> MarketplacePreflightResult:
     """Validate deploy payload before running deployment actions."""
     errors: list[str] = []
@@ -595,7 +640,9 @@ def preflight_deploy(
 
     app_name = request["app_name"].strip()
     if not APP_NAME_PATTERN.fullmatch(app_name):
-        errors.append("App name must be 3-41 chars and contain only letters, numbers, _ or -")
+        errors.append(
+            "App name must be 3-41 lowercase letters, numbers, or hyphens (DNS-safe)"
+        )
 
     if app_name in existing_app_names:
         errors.append("Application with this name already exists")
@@ -611,7 +658,7 @@ def preflight_deploy(
     host_port = request["host_port"]
     if host_port < 1 or host_port > 65535:
         errors.append("Host port must be between 1 and 65535")
-    elif not retry and not is_port_available(host_port):
+    elif not retry and ((used_ports and host_port in used_ports) or not is_port_available(host_port)):
         errors.append(f"Host port {host_port} is already in use")
 
     try:
@@ -721,29 +768,27 @@ def deploy_template(request: MarketplaceDeployRequest) -> MarketplaceDeployResul
     }
 
 
-def normalize_base_domain(value: str | None) -> str | None:
-    """Normalize configured domain by removing protocol and path segments."""
-    if not value:
-        return None
-    domain = value.strip().lower()
-    domain = domain.replace("http://", "").replace("https://", "")
-    domain = domain.split("/", 1)[0]
-    if not domain or domain in {"localhost", "127.0.0.1"}:
-        return None
-    if IPV4_PATTERN.fullmatch(domain):
-        return None
-    return domain
-
-
-def build_marketplace_app_url(app_name: str, host_port: int, base_domain: str | None) -> str:
+def build_marketplace_app_url(
+    app_name: str,
+    host_port: int,
+    base_domain: str | None,
+    *,
+    https_enabled: bool = True,
+) -> str:
     """Build preferred app URL: subdomain when domain is configured, else host port URL."""
     normalized = normalize_base_domain(base_domain)
     if normalized:
-        return f"https://{app_name}.{normalized}"
+        scheme = "https" if https_enabled else "http"
+        return f"{scheme}://{app_name}.{normalized}"
     return f"http://127.0.0.1:{host_port}"
 
 
-def sync_caddy_marketplace_routes(apps: list[tuple[str, int]], base_domain: str | None) -> str:
+def sync_caddy_marketplace_routes(
+    apps: list[tuple[str, int]],
+    base_domain: str | None,
+    *,
+    https_enabled: bool = True,
+) -> str:
     """Sync marketplace app routes into Caddy include file and reload Caddy.
 
     Returns a status message and never raises, to avoid blocking deploy/remove flows.
@@ -757,17 +802,28 @@ def sync_caddy_marketplace_routes(apps: list[tuple[str, int]], base_domain: str 
         "# Do not edit manually; managed by backend.",
     ]
     for app_name, host_port in sorted(apps, key=lambda item: item[0]):
-        lines.extend(
-            [
-                f"{app_name}.{normalized} {{",
-                f"    reverse_proxy host.docker.internal:{host_port}",
-                "    encode gzip zstd",
-                "}",
-                "",
-            ]
-        )
+        host = f"{app_name}.{normalized}"
+        site_addr = host if https_enabled else f"http://{host}"
+        lines.append(f"{site_addr} {{")
+        lines.append(f"    reverse_proxy host.docker.internal:{host_port}")
+        if https_enabled and is_local_target(host):
+            lines.append("    tls internal")
+        lines.append("    encode gzip zstd")
+        lines.append("}")
+        lines.append("")
 
     payload = "\n".join(lines).rstrip() + "\n"
+
+    # Also persist to the mounted caddy directory on disk if present so routes
+    # survive even if Caddy is momentarily stopped.
+    try:
+        from app.services.setup_service import _repo_root
+
+        disk_target = _repo_root() / "caddy" / "marketplace_apps.caddy"
+        if disk_target.parent.is_dir():
+            disk_target.write_text(payload, encoding="utf-8")
+    except Exception:
+        pass
 
     try:
         client = docker.from_env()
@@ -850,6 +906,14 @@ def _deploy_with_docker_sdk(
             labels["com.homelab.installation"] = installation
 
         volume_mounts: dict[str, dict[str, str]] = {}
+        for bind in template.get("default_binds") or []:
+            parts = bind.split(":")
+            if len(parts) >= 2:
+                src = parts[0]
+                dst = parts[1]
+                mode = parts[2] if len(parts) >= 3 else "rw"
+                volume_mounts[src] = {"bind": dst, "mode": mode}
+
         for item in volumes:
             volume_name = item["name"].strip()
             mount_path = item["mount_path"].strip()
@@ -878,6 +942,33 @@ def _deploy_with_docker_sdk(
         client.close()
 
 
+def get_all_container_statuses() -> dict[str, str]:
+    """Fetch statuses for all Docker containers in one sparse listing call."""
+    try:
+        client = docker.from_env()
+    except DockerException:
+        return {}
+
+    try:
+        statuses: dict[str, str] = {}
+        for container in client.containers.list(all=True, sparse=True):
+            attrs = getattr(container, "attrs", None) or {}
+            names = attrs.get("Names") or []
+            state = attrs.get("State")
+            if isinstance(state, dict):
+                state = state.get("Status")
+            status = str(state or getattr(container, "status", "unknown")).lower()
+            for raw_name in names:
+                cleaned = str(raw_name).lstrip("/")
+                if cleaned:
+                    statuses[cleaned] = status
+        return statuses
+    except Exception:
+        return {}
+    finally:
+        client.close()
+
+
 def get_container_status(container_name: str) -> str:
     """Return live container status by name, or 'not-found'/'unknown'."""
     try:
@@ -898,8 +989,43 @@ def get_container_status(container_name: str) -> str:
         client.close()
 
 
+def _cleanup_compose_network(client: Any, compose_project: str | None) -> None:
+    """Remove an orphaned Compose default bridge network when empty."""
+    if not compose_project:
+        return
+    for candidate in (f"{compose_project}_default", compose_project):
+        try:
+            net = client.networks.get(candidate)
+            net.reload()
+            if not (net.attrs.get("Containers") or {}):
+                net.remove()
+        except (NotFound, APIError, DockerException):
+            pass
+
+
 def remove_deployed_app(container_name: str, app_dir: str, purge_files: bool = False) -> str:
-    """Remove deployed marketplace container and optionally app files."""
+    """Remove deployed marketplace container, its Compose network, and optionally app files."""
+    app_path = Path(app_dir)
+    compose_file = app_path / "docker-compose.yml"
+    compose_project: str | None = None
+
+    # Prefer `docker compose down` so the dedicated `homelab-<id>_default`
+    # bridge network is cleaned up instead of leaking until Docker's subnet pool fills.
+    if compose_file.is_file():
+        try:
+            proc = subprocess.run(
+                ["docker", "compose", "-f", str(compose_file), "down", "--remove-orphans"],
+                cwd=str(app_path),
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            if proc.returncode != 0:
+                pass  # Fall through to SDK cleanup below
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
     try:
         client = docker.from_env()
     except DockerException as exc:
@@ -912,19 +1038,35 @@ def remove_deployed_app(container_name: str, app_dir: str, purge_files: bool = F
             container = None
 
         if container is not None:
+            labels = (container.attrs.get("Config") or {}).get("Labels") or {}
+            compose_project = str(
+                labels.get("com.docker.compose.project")
+                or (
+                    f"homelab-{labels['com.homelab.installation']}"
+                    if labels.get("com.homelab.installation")
+                    else ""
+                )
+            ) or None
             try:
                 container.stop(timeout=10)
             except APIError:
                 pass
             container.remove(v=False, force=True)
+
+        if compose_project is None and compose_file.is_file():
+            try:
+                first_line = compose_file.read_text(encoding="utf-8").splitlines()[0].strip()
+                if first_line.startswith("name: "):
+                    compose_project = first_line.removeprefix("name: ").strip()
+            except (OSError, IndexError):
+                pass
+        _cleanup_compose_network(client, compose_project)
     except APIError as exc:
         raise ValueError(f"Failed to remove app container: {exc.explanation}") from exc
     finally:
         client.close()
 
-    if purge_files:
-        app_path = Path(app_dir)
-        if app_path.exists() and app_path.is_dir():
-            shutil.rmtree(app_path)
+    if purge_files and app_path.exists() and app_path.is_dir():
+        shutil.rmtree(app_path)
 
     return "Application removed"

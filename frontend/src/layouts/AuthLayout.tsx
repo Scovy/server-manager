@@ -1,5 +1,8 @@
 import type { ReactNode } from 'react';
 import Icon from '../components/Icon';
+import { useI18n } from '../i18n/LanguageProvider';
+import { langNames, langs } from '../i18n/dictionary';
+import type { Lang } from '../i18n/dictionary';
 import './AuthLayout.css';
 
 interface AuthLayoutProps {
@@ -34,12 +37,36 @@ export default function AuthLayout({
   formMeta,
   children,
 }: AuthLayoutProps) {
+  const { lang, dict, setLang } = useI18n();
+
   return (
     <div className="auth">
       <div className="auth__panel">
-        <div className="auth__wordmark">
-          <Icon name="homelab" size={22} />
-          <span className="auth__wordmark-text">Homelab Dashboard</span>
+        <div className="auth__wordmark" style={{ justifyContent: 'space-between', width: '100%' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.55rem' }}>
+            <Icon name="homelab" size={22} />
+            <span className="auth__wordmark-text">Homelab Dashboard</span>
+          </span>
+          <select
+            aria-label={dict.navLanguage}
+            value={lang}
+            onChange={(e) => setLang(e.target.value as Lang)}
+            style={{
+              background: 'transparent',
+              color: 'inherit',
+              border: '1px solid rgba(255,255,255,0.35)',
+              borderRadius: '6px',
+              padding: '0.2rem 0.45rem',
+              fontSize: '0.8rem',
+              cursor: 'pointer',
+            }}
+          >
+            {langs.map((l) => (
+              <option key={l} value={l} style={{ color: '#111' }}>
+                {langNames[l]}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="auth__panel-body">

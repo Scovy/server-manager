@@ -1,37 +1,32 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import CodeMirror from '@uiw/react-codemirror';
-import { yaml as yamlLang } from '@codemirror/lang-yaml';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import { parseDocument } from 'yaml';
-import { EventSource } from 'eventsource';
-import { authenticatedFetch } from '../api/authApi';
 import {
+  applyContainerChanges,
   fetchCompose,
   fetchContainer,
-  fetchContainers,
   fetchContainerStats,
+  fetchContainers,
   fetchEnvText,
   removeContainer,
   runContainerAction,
-  applyContainerChanges,
   updateCompose,
   updateEnvText,
 } from '../api/containersApi';
 import { fetchInstalledApps } from '../api/marketplaceApi';
+import ConfirmDialog from '../components/ConfirmDialog';
+import ContainerConfigPanel, { type EnvRow } from '../components/containers/ContainerConfigPanel';
+import ContainerLogsPanel from '../components/containers/ContainerLogsPanel';
+import ExecTerminal from '../components/ExecTerminal';
+import { dockerStatusWord, fill } from '../i18n/dictionary';
+import { useI18n } from '../i18n/LanguageProvider';
 import type { ContainerDetail, ContainerItem, ContainerStats } from '../types/containers';
 import type { InstalledApp } from '../types/marketplace';
-import ExecTerminal from '../components/ExecTerminal';
-import { useResolvedTheme } from '../theme/theme';
+import { resolveAppUrl } from '../utils/format';
 import './Containers.css';
 
 type ContainerAction = 'start' | 'stop' | 'restart' | 'kill';
-
-interface EnvRow {
-  id: string;
-  key: string;
-  value: string;
-  isSecret: boolean;
-  masked: boolean;
-}
+type DetailTab = 'overview' | 'logs' | 'config' | 'terminal';
 
 const SECRET_KEY_PATTERN = /(pass|secret|token|key|pwd|auth|credential|private)/i;
 
@@ -64,9 +59,7 @@ function parseEnvRows(content: string): EnvRow[] {
 }
 
 function envRowsToText(rows: EnvRow[]): string {
-  if (rows.length === 0) {
-    return '';
-  }
+  if (rows.length === 0) return '';
   const lines = rows
     .map((row) => `${row.key.trim()}=${row.value}`)
     .filter((line) => !line.startsWith('='));
@@ -88,26 +81,20 @@ function sanitizeDetail(detail: string): string {
   return withoutUrls.length > 140 ? `${withoutUrls.slice(0, 137)}…` : withoutUrls;
 }
 
-interface LoadError {
-  title: string;
-  body: string;
-}
-
-// Only the backend's explicit "Docker unavailable" detail claims Docker is
-// down; offline/network noise gets the generic title. payload.detail is never
-// shown verbatim (it can embed local socket URLs).
-function toLoadError(err: unknown): LoadError {
-  const raw = err instanceof Error ? err.message : String(err);
-  if (/docker unavailable/i.test(raw)) {
-    return {
-      title: 'Docker unavailable',
-      body: 'The server could not reach the Docker daemon. Check that Docker is running on the server, then try again.',
-    };
+function formatPublishedPorts(ports: Record<string, unknown>): string[] {
+  const entries: string[] = [];
+  for (const [containerSpec, binding] of Object.entries(ports)) {
+    if (!Array.isArray(binding) || binding.length === 0) continue;
+    for (const item of binding) {
+      if (!item || typeof item !== 'object') continue;
+      const hostPort = (item as { HostPort?: string }).HostPort;
+      const hostIp = (item as { HostIp?: string }).HostIp;
+      if (!hostPort) continue;
+      const prefix = hostIp && hostIp !== '0.0.0.0' && hostIp !== '::' ? `${hostIp}:` : '';
+      entries.push(`${prefix}${hostPort} -> ${containerSpec}`);
+    }
   }
-  return {
-    title: 'Could not load containers',
-    body: 'The request failed before any container data came back. Try again in a moment.',
-  };
+  return entries;
 }
 
 function resolveContainerUrl(
@@ -119,7 +106,7 @@ function resolveContainerUrl(
   const normalizedName = container.name.startsWith('/') ? container.name.slice(1) : container.name;
   const marketplaceUrl = appUrlsByContainer[normalizedName];
   if (marketplaceUrl) {
-    return marketplaceUrl;
+    return resolveAppUrl(marketplaceUrl);
   }
 
   const preferredContainerPorts = [80, 8080, 3000, 8096, 9000, 5000];
@@ -164,33 +151,44 @@ function resolveContainerUrl(
       ? selected.hostIp
       : window.location.hostname;
 
-  return `http://${host}:${selected.hostPort}`;
+  return `${window.location.protocol}//${host}:${selected.hostPort}`;
 }
 
 export default function Containers() {
+  const { dict } = useI18n();
+  const queryClient = useContext(QueryClientContext);
+
   const [containers, setContainers] = useState<ContainerItem[]>([]);
-  // CodeMirror needs a literal light/dark ("light" swaps to the bundled
-  // one-dark theme); everything else follows the CSS tokens.
-  const editorTheme = useResolvedTheme();
   const [selectedId, setSelectedId] = useState<string>('');
   const [selected, setSelected] = useState<ContainerDetail | null>(null);
   const [stats, setStats] = useState<ContainerStats | null>(null);
-  const [logs, setLogs] = useState<string>('');
-  const [logsError, setLogsError] = useState<string>('');
-  const [composeText, setComposeText] = useState<string>('');
-  const [composePath, setComposePath] = useState<string>('');
+  const [activeTab, setActiveTab] = useState<DetailTab>('overview');
+  const [terminalShell, setTerminalShell] = useState<'/bin/sh' | '/bin/bash'>('/bin/sh');
+  const [terminalSessionKey, setTerminalSessionKey] = useState(0);
+
+  const [composeAvailable, setComposeAvailable] = useState(false);
+  const [composeText, setComposeText] = useState('');
+  const [composePath, setComposePath] = useState('');
   const [envRows, setEnvRows] = useState<EnvRow[]>([]);
-  const [envNotice, setEnvNotice] = useState<string>('');
-  const [includeStopped, setIncludeStopped] = useState<boolean>(true);
+  const [envNotice, setEnvNotice] = useState('');
+  const [configDirty, setConfigDirty] = useState(false);
+  const [savingCompose, setSavingCompose] = useState(false);
+  const [savingEnv, setSavingEnv] = useState(false);
+  const [applyingChanges, setApplyingChanges] = useState(false);
+
+  const [includeStopped, setIncludeStopped] = useState(true);
   const [appUrlsByContainer, setAppUrlsByContainer] = useState<Record<string, string>>({});
-  const [hasLoaded, setHasLoaded] = useState<boolean>(false);
-  const [refreshing, setRefreshing] = useState<boolean>(false);
-  const [loadError, setLoadError] = useState<LoadError | null>(null);
-  const [detailsLoading, setDetailsLoading] = useState<boolean>(false);
-  const [recoveryNotice, setRecoveryNotice] = useState<string>('');
-  const [search, setSearch] = useState<string>('');
-  const [error, setError] = useState<string>('');
-  const [message, setMessage] = useState<string>('');
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadErrorKind, setLoadErrorKind] = useState<'docker' | 'generic' | null>(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+  const [recoveryNotice, setRecoveryNotice] = useState('');
+  const [search, setSearch] = useState('');
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busyAction, setBusyAction] = useState<ContainerAction | 'remove' | null>(null);
+  const [removeDialogOpen, setRemoveDialogOpen] = useState(false);
+
   const selectedIdRef = useRef<string>('');
   const loadSeqRef = useRef<number>(0);
 
@@ -204,32 +202,37 @@ export default function Containers() {
         container.image.toLowerCase().includes(query),
     );
   }, [containers, search]);
+
   const openAppUrl = useMemo(
     () => resolveContainerUrl(selected, appUrlsByContainer),
     [selected, appUrlsByContainer],
+  );
+
+  const publishedPorts = useMemo(
+    () => (selected ? formatPublishedPorts(selected.ports as Record<string, unknown>) : []),
+    [selected],
   );
 
   useEffect(() => {
     selectedIdRef.current = selectedId;
   }, [selectedId]);
 
-  // Deliberately independent of selectedId: selecting a container must never
-  // re-run the list fetch (that caused reload loops on missing selections).
   const loadContainers = useCallback(async () => {
     const seq = ++loadSeqRef.current;
     setRefreshing(true);
     try {
       const data = await fetchContainers(includeStopped);
-      if (seq !== loadSeqRef.current) return; // a newer request already superseded this one
-      // Publish the list immediately; the optional app-URL map must not delay it.
+      if (seq !== loadSeqRef.current) return;
       setContainers(data);
       setHasLoaded(true);
-      setLoadError(null);
+      setLoadErrorKind(null);
+
+      const sorted = [...data].sort((a, b) => a.name.localeCompare(b.name));
       const preferredId = selectedIdRef.current;
       const preferredExists = preferredId
-        ? data.some((container) => container.id === preferredId)
+        ? sorted.some((container) => container.id === preferredId)
         : false;
-      setSelectedId(preferredExists ? preferredId : data[0]?.id || '');
+      setSelectedId(preferredExists ? preferredId : sorted[0]?.id || '');
 
       void fetchInstalledApps()
         .then((installedApps) => {
@@ -245,14 +248,13 @@ export default function Containers() {
           );
         })
         .catch(() => {
-          // Keep the previous app-URL mapping; it is not worth failing over.
+          // Non-critical mapping; preserve previous values.
         });
     } catch (err) {
       if (seq !== loadSeqRef.current) return;
-      // Fixed log line only: raw errors can carry URLs or auth material.
       console.error('Failed to load containers');
-      // Keep the last good list; the banner marks it as possibly out of date.
-      setLoadError(toLoadError(err));
+      const raw = err instanceof Error ? err.message : String(err);
+      setLoadErrorKind(/docker unavailable/i.test(raw) ? 'docker' : 'generic');
     } finally {
       if (seq === loadSeqRef.current) setRefreshing(false);
     }
@@ -262,21 +264,33 @@ export default function Containers() {
     void loadContainers();
   }, [loadContainers]);
 
+  const refreshSelectedSnapshot = useCallback(async (id: string) => {
+    try {
+      const [containerData, statData] = await Promise.all([
+        fetchContainer(id),
+        fetchContainerStats(id).catch(() => null),
+      ]);
+      if (selectedIdRef.current === id) {
+        setSelected(containerData);
+        if (statData) setStats(statData);
+      }
+    } catch {
+      // List refresh handles removed containers.
+    }
+  }, []);
+
   useEffect(() => {
-    // Drop the previous container's detail state immediately so name/stats/
-    // compose/env/logs can never mix two different containers, and clear the
-    // notices that belonged to the old selection. The 404-recovery notice uses
-    // its own channel (recoveryNotice) so navigation doesn't erase it.
     setSelected(null);
     setStats(null);
-    setLogs('');
-    setLogsError('');
+    setComposeAvailable(false);
     setComposeText('');
     setComposePath('');
     setEnvRows([]);
     setEnvNotice('');
+    setConfigDirty(false);
     setMessage('');
     setError('');
+    setTerminalSessionKey(0);
 
     if (!selectedId) {
       setDetailsLoading(false);
@@ -284,42 +298,36 @@ export default function Containers() {
     }
 
     setDetailsLoading(true);
-
     let cancelled = false;
-    let recoveredMissingContainer = false;
 
     const loadDetails = async () => {
       try {
         const [containerData, statData] = await Promise.all([
           fetchContainer(selectedId),
-          fetchContainerStats(selectedId),
+          fetchContainerStats(selectedId).catch(() => null),
         ]);
         if (cancelled) return;
         setSelected(containerData);
         setStats(statData);
 
-        // The Compose file and the .env text share one backend precondition:
-        // the container's Compose project must resolve on the server. When
-        // Compose answers with the documented "... not found" (404), the .env
-        // endpoint would deterministically 404 too — skip that request.
         let skipEnvFetch = false;
         try {
           const compose = await fetchCompose(selectedId);
           if (!cancelled) {
+            setComposeAvailable(true);
             setComposePath(compose.path);
             setComposeText(compose.content);
           }
         } catch (err) {
           if (!cancelled) {
-            setComposePath('Compose path not available for this container');
-            setComposeText('# Compose file not available for this container\n');
+            setComposeAvailable(false);
+            setComposePath(dict.containersComposeUnavailable);
+            setComposeText(`# ${dict.containersComposeUnavailable}\n`);
           }
           if (/not found/i.test(err instanceof Error ? err.message : '')) {
             skipEnvFetch = true;
             if (!cancelled) {
-              setEnvNotice(
-                'No .env file to edit: this container is not part of a Compose project on the server.',
-              );
+              setEnvNotice(dict.containersEnvNoProject);
             }
           }
         }
@@ -334,11 +342,9 @@ export default function Containers() {
           } catch (err) {
             if (!cancelled) {
               setEnvRows([]);
-              // The documented "project has no .env file" 404 is a state, not
-              // a failure — label it instead of an ambiguous empty editor.
               setEnvNotice(
                 /not found/i.test(err instanceof Error ? err.message : '')
-                  ? 'No .env file for this Compose project on the server.'
+                  ? dict.containersEnvNoFile
                   : '',
               );
             }
@@ -349,11 +355,8 @@ export default function Containers() {
         if (cancelled) return;
         const detail = err instanceof Error ? err.message : 'Failed to load container details';
         if (/not found|404/i.test(detail)) {
-          // One recovery refetch per effect run; if the ID is still listed the
-          // panel shows the failed state instead of an eternal spinner.
-          recoveredMissingContainer = true;
           setDetailsLoading(false);
-          setRecoveryNotice('Selected container was not found. Refreshing the container list.');
+          setRecoveryNotice(dict.containersNotFoundRefresh);
           void loadContainers();
         } else {
           setDetailsLoading(false);
@@ -364,117 +367,112 @@ export default function Containers() {
 
     void loadDetails();
 
-    const logsUrl = new URL(`/api/containers/${selectedId}/logs?tail=200`, window.location.origin);
-    const source = new EventSource(logsUrl, { fetch: authenticatedFetch });
-    source.onmessage = (event) => {
-      try {
-        const payload = JSON.parse(event.data) as { logs?: string; error?: string };
-        if (cancelled) return;
-
-        if (typeof payload.error === 'string' && payload.error.length > 0) {
-          if (!recoveredMissingContainer && /not found|404/i.test(payload.error)) {
-            recoveredMissingContainer = true;
-            setRecoveryNotice('Selected container was not found. Refreshing the container list.');
-            void loadContainers();
-          } else {
-            // Log failures stay in the Logs panel; they never take down the list.
-            setLogsError(sanitizeDetail(payload.error));
-          }
-          return;
-        }
-
-        if (typeof payload.logs === 'string') {
-          const logChunk = payload.logs;
-          setLogs((prev) => {
-            if (logChunk.length === 0) {
-              return prev.length > 0 ? prev : '[no logs yet]';
-            }
-            const next = prev + logChunk;
-            return next.slice(-12000);
-          });
-        }
-      } catch {
-        // Ignore malformed SSE payloads.
-      }
+    return () => {
+      cancelled = true;
     };
-    source.addEventListener('error', () => {
-      if (!cancelled) {
-        setLogsError('Logs stream disconnected — reconnecting…');
-      }
-    });
+  }, [
+    selectedId,
+    loadContainers,
+    dict.containersComposeUnavailable,
+    dict.containersEnvNoProject,
+    dict.containersEnvNoFile,
+    dict.containersNotFoundRefresh,
+  ]);
 
-    const statTimer = window.setInterval(() => {
+  // Poll container stats only when the selected container is running and tab is visible.
+  useEffect(() => {
+    if (!selected || selected.id !== selectedId || selected.status !== 'running') {
+      return;
+    }
+
+    let cancelled = false;
+    let recovered = false;
+
+    const pollStats = () => {
+      if (document.hidden) return;
       void fetchContainerStats(selectedId)
         .then((nextStats) => {
           if (!cancelled) setStats(nextStats);
         })
         .catch((err) => {
-          if (cancelled || recoveredMissingContainer) return;
+          if (cancelled || recovered) return;
           const detail = err instanceof Error ? err.message : '';
           if (/not found|404/i.test(detail)) {
-            recoveredMissingContainer = true;
-            setRecoveryNotice('Selected container was not found. Refreshing the container list.');
+            recovered = true;
+            setRecoveryNotice(dict.containersNotFoundRefresh);
             void loadContainers();
           }
-          // Stats are decorative; transient poll errors keep the last known values.
         });
-    }, 3000);
+    };
 
+    const timer = window.setInterval(pollStats, 3000);
     return () => {
       cancelled = true;
-      source.close();
-      window.clearInterval(statTimer);
+      window.clearInterval(timer);
     };
-  }, [selectedId, loadContainers]);
+  }, [selected, selectedId, loadContainers, dict.containersNotFoundRefresh]);
+
+  const handleLogsNotFound = useCallback(() => {
+    setRecoveryNotice(dict.containersNotFoundRefresh);
+    void loadContainers();
+  }, [dict.containersNotFoundRefresh, loadContainers]);
 
   async function onAction(action: ContainerAction) {
     const id = selectedId;
     if (!id) return;
+    setBusyAction(action);
     setMessage('');
     setError('');
     setRecoveryNotice('');
     try {
       await runContainerAction(id, action);
-      // The user may have switched containers while the request was in flight;
-      // don't drop stale notices onto the new selection.
-      if (selectedIdRef.current === id) setMessage(`Action ${action} executed successfully.`);
-      await loadContainers();
+      if (selectedIdRef.current === id) {
+        setMessage(fill(dict.containersActionDone, { action }));
+      }
+      await Promise.all([loadContainers(), refreshSelectedSnapshot(id)]);
     } catch (err) {
       if (selectedIdRef.current === id) {
         setError(
           sanitizeDetail(err instanceof Error ? err.message : `Failed to ${action} container`),
         );
       }
+    } finally {
+      setBusyAction(null);
     }
   }
 
-  async function onRemove() {
+  async function handleConfirmRemove(removeVolumes: boolean) {
     const id = selectedId;
     if (!id) return;
-    const confirmed = window.confirm(
-      'Remove this container? You can also remove anonymous volumes in the next step.',
-    );
-    if (!confirmed) return;
-
-    const removeVolumes = window.confirm('Also remove anonymous volumes?');
+    setBusyAction('remove');
     setMessage('');
     setError('');
     setRecoveryNotice('');
-
     try {
       await removeContainer(id, removeVolumes);
-      if (selectedIdRef.current === id) setMessage('Container removed successfully.');
+      setRemoveDialogOpen(false);
+      if (selectedIdRef.current === id) setMessage(dict.containersRemovedNotice);
       await loadContainers();
+      if (queryClient) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['marketplace-installed'] }),
+          queryClient.invalidateQueries({ queryKey: ['domains-overview'] }),
+        ]);
+      }
     } catch (err) {
+      setRemoveDialogOpen(false);
       if (selectedIdRef.current === id) {
         setError(sanitizeDetail(err instanceof Error ? err.message : 'Failed to remove container'));
       }
+    } finally {
+      setBusyAction(null);
     }
   }
 
   async function onSaveCompose() {
     const id = selectedId;
-    if (!id) return;
+    if (!id || !composeAvailable) return;
+    setSavingCompose(true);
     setMessage('');
     setError('');
     setRecoveryNotice('');
@@ -485,18 +483,22 @@ export default function Containers() {
       }
       await updateCompose(id, composeText);
       if (selectedIdRef.current === id) {
-        setMessage('Compose file saved. Click Apply Changes to recreate services.');
+        setConfigDirty(false);
+        setMessage(dict.containersComposeSaved);
       }
     } catch (err) {
       if (selectedIdRef.current === id) {
         setError(sanitizeDetail(err instanceof Error ? err.message : 'Failed to save compose file'));
       }
+    } finally {
+      setSavingCompose(false);
     }
   }
 
   async function onSaveEnv() {
     const id = selectedId;
-    if (!id) return;
+    if (!id || !composeAvailable) return;
+    setSavingEnv(true);
     setMessage('');
     setError('');
     setRecoveryNotice('');
@@ -504,16 +506,20 @@ export default function Containers() {
       const nextEnvText = envRowsToText(envRows);
       await updateEnvText(id, nextEnvText);
       if (selectedIdRef.current === id) {
-        setMessage('.env file saved. Click Apply Changes to recreate services.');
+        setConfigDirty(false);
+        setMessage(dict.containersEnvSaved);
       }
     } catch (err) {
       if (selectedIdRef.current === id) {
         setError(sanitizeDetail(err instanceof Error ? err.message : 'Failed to save env file'));
       }
+    } finally {
+      setSavingEnv(false);
     }
   }
 
   function updateEnvRow(id: string, field: 'key' | 'value', value: string) {
+    setConfigDirty(true);
     setEnvRows((prev) =>
       prev.map((row) => {
         if (row.id !== id) return row;
@@ -530,6 +536,7 @@ export default function Containers() {
   }
 
   function addEnvRow() {
+    setConfigDirty(true);
     setEnvRows((prev) => [
       ...prev,
       {
@@ -543,6 +550,7 @@ export default function Containers() {
   }
 
   function removeEnvRow(id: string) {
+    setConfigDirty(true);
     setEnvRows((prev) => prev.filter((row) => row.id !== id));
   }
 
@@ -552,26 +560,39 @@ export default function Containers() {
 
   async function onApplyChanges() {
     const id = selectedId;
-    if (!id) return;
+    if (!id || !composeAvailable) return;
+    setApplyingChanges(true);
     setMessage('');
     setError('');
     setRecoveryNotice('');
     try {
       const output = await applyContainerChanges(id);
-      if (selectedIdRef.current === id) setMessage(`Apply completed: ${output}`);
-      await loadContainers();
+      if (selectedIdRef.current === id) {
+        setConfigDirty(false);
+        setMessage(output ? `${dict.containersApplyChanges}: ${output}` : dict.containersComposeSaved);
+      }
+      await Promise.all([loadContainers(), refreshSelectedSnapshot(id)]);
     } catch (err) {
       if (selectedIdRef.current === id) {
-        setError(sanitizeDetail(err instanceof Error ? err.message : 'Failed to apply compose changes'));
+        setError(
+          sanitizeDetail(err instanceof Error ? err.message : 'Failed to apply compose changes'),
+        );
       }
+    } finally {
+      setApplyingChanges(false);
     }
   }
+
+  const isRunning = selected?.status === 'running';
 
   return (
     <div className="ops-page">
       <div className="ops-head">
-        <h1 className="ops-head__title">Container Management</h1>
-        <p className="ops-head__lede">Lifecycle actions, logs, and compose/env editors</p>
+        <h1 className="ops-head__title">{dict.containersTitle}</h1>
+        <p className="ops-head__lede">
+          {dict.containersTabOverview} · {dict.containersTabLogs} · {dict.containersTabConfig} ·{' '}
+          {dict.containersTabTerminal}
+        </p>
       </div>
 
       <div className="ops-toolbar">
@@ -582,72 +603,83 @@ export default function Containers() {
             checked={includeStopped}
             onChange={(e) => setIncludeStopped(e.target.checked)}
           />
-          Include stopped
+          {dict.containersIncludeStopped}
         </label>
         <button
+          type="button"
           className="btn btn-secondary"
           onClick={() => void loadContainers()}
           disabled={refreshing}
           data-testid="containers-refresh"
         >
-          Refresh
+          {dict.commonRefresh}
         </button>
-        {refreshing && hasLoaded && (
+        {refreshing && hasLoaded ? (
           <span className="containers-refreshing" role="status" data-testid="containers-refreshing">
-            Refreshing…
+            {dict.commonRefreshing}
           </span>
-        )}
+        ) : null}
       </div>
 
-      {error && (
+      {error ? (
         <div className="ops-note ops-note--error" role="alert">
           {error}
         </div>
-      )}
-      {message && (
+      ) : null}
+      {message ? (
         <div className="ops-note ops-note--ok" role="status">
           {message}
         </div>
-      )}
-      {recoveryNotice && (
+      ) : null}
+      {recoveryNotice ? (
         <div className="ops-note ops-note--ok" role="status">
           {recoveryNotice}
         </div>
-      )}
+      ) : null}
 
-      {loadError && containers.length > 0 && (
+      {loadErrorKind && containers.length > 0 ? (
         <div
           className="ops-note ops-note--warn containers-stale"
           role="alert"
           data-testid="containers-stale"
         >
-          <span>Couldn't refresh — the list below may be out of date.</span>
+          <span>{dict.containersStaleBanner}</span>
           <button
+            type="button"
             className="btn btn-secondary"
             onClick={() => void loadContainers()}
             disabled={refreshing}
           >
-            Retry
+            {dict.commonRetry}
           </button>
         </div>
-      )}
+      ) : null}
 
-      {!hasLoaded && !loadError ? (
+      {!hasLoaded && !loadErrorKind ? (
         <p className="ops-empty" role="status" data-testid="containers-loading">
-          Loading containers…
+          {dict.containersLoading}
         </p>
-      ) : loadError && containers.length === 0 ? (
+      ) : loadErrorKind && containers.length === 0 ? (
         <div className="ops-section" role="alert" data-testid="containers-error">
           <div className="ops-section__body">
-            <h2 className="ops-section__title containers-error__title">{loadError.title}</h2>
-            <p className="ops-section__hint">{loadError.body}</p>
+            <h2 className="ops-section__title containers-error__title">
+              {loadErrorKind === 'docker'
+                ? dict.containersDockerUnavailableTitle
+                : dict.containersLoadErrorTitle}
+            </h2>
+            <p className="ops-section__hint">
+              {loadErrorKind === 'docker'
+                ? dict.containersDockerUnavailableBody
+                : dict.containersLoadErrorBody}
+            </p>
             <button
+              type="button"
               className="btn btn-primary"
               onClick={() => void loadContainers()}
               disabled={refreshing}
               data-testid="containers-retry"
             >
-              Retry
+              {dict.commonRetry}
             </button>
           </div>
         </div>
@@ -655,26 +687,27 @@ export default function Containers() {
         <div className="containers-grid">
           <section className="ops-section">
             <div className="ops-section__head">
-              <h2 className="ops-section__title">Containers</h2>
+              <h2 className="ops-section__title">{dict.containersTitle}</h2>
             </div>
             <div className="ops-section__body">
               <input
                 type="search"
                 className="input"
-                placeholder="Search by name or image…"
-                aria-label="Search containers"
+                placeholder={dict.containersSearchPlaceholder}
+                aria-label={dict.containersSearchPlaceholder}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 data-testid="containers-search"
               />
               {visibleContainers.length === 0 ? (
                 <p className="ops-empty" data-testid="containers-empty-list">
-                  {search.trim() ? 'No containers match your search.' : 'No containers found.'}
+                  {search.trim() ? dict.containersEmptySearch : dict.containersEmptyList}
                 </p>
               ) : (
                 <div className="containers-list__items" data-testid="containers-list">
                   {visibleContainers.map((container) => (
                     <button
+                      type="button"
                       key={container.id}
                       className={`containers-list__item ${selectedId === container.id ? 'is-active' : ''}`}
                       aria-pressed={selectedId === container.id}
@@ -683,7 +716,7 @@ export default function Containers() {
                       <div className="containers-list__row">
                         <strong>{container.name}</strong>
                         <span className={`badge ${statusBadgeClass(container.status)}`}>
-                          {container.status}
+                          {dockerStatusWord(dict, container.status)}
                         </span>
                       </div>
                       <div className="containers-list__meta">
@@ -698,155 +731,273 @@ export default function Containers() {
           </section>
 
           <section className="ops-section containers-detail" data-testid="containers-detail">
-            <div className="ops-section__head">
-              <h2 className="ops-section__title">Details</h2>
+            <div className="ops-section__head containers-detail__head">
+              <h2 className="ops-section__title">
+                {selected && selected.id === selectedId ? selected.name : dict.containersTitle}
+              </h2>
+              {selected && selected.id === selectedId ? (
+                <span className={`badge ${statusBadgeClass(selected.status)}`}>
+                  {dockerStatusWord(dict, selected.status)}
+                </span>
+              ) : null}
             </div>
             <div className="ops-section__body">
-              {/* The id gate makes one frame of "detail A + terminal B" impossible:
-                  the panel only renders when the payload matches the selection. */}
               {!selected || selected.id !== selectedId ? (
                 <p className="ops-empty">
                   {selectedId
                     ? detailsLoading
-                      ? 'Loading container details…'
-                      : 'Failed to load container details.'
-                    : 'Select a container to manage it.'}
+                      ? dict.containersLoadingDetails
+                      : dict.containersLoadDetailsFailed
+                    : dict.containersSelectPrompt}
                 </p>
               ) : (
-              <>
-                <dl className="ops-facts containers-detail__stats">
-                  <div>
-                    <dt className="ops-fact__label">Name</dt>
-                    <dd className="ops-fact__value">{selected.name}</dd>
-                  </div>
-                  <div>
-                    <dt className="ops-fact__label">Status</dt>
-                    <dd className="ops-fact__value">{selected.status}</dd>
-                  </div>
-                  <div>
-                    <dt className="ops-fact__label">CPU</dt>
-                    <dd className="ops-fact__value">{stats ? `${stats.cpu_percent.toFixed(2)}%` : '-'}</dd>
-                  </div>
-                  <div>
-                    <dt className="ops-fact__label">Memory</dt>
-                    <dd className="ops-fact__value">
-                      {stats
-                        ? `${stats.memory_usage_mb.toFixed(1)} / ${stats.memory_limit_mb.toFixed(1)} MB`
-                        : '-'}
-                    </dd>
-                  </div>
-                </dl>
-
-                <div className="containers-detail__actions">
-                  <button className="btn btn-primary" onClick={() => void onAction('start')}>Start</button>
-                  <button className="btn btn-secondary" onClick={() => void onAction('stop')}>Stop</button>
-                  <button className="btn btn-secondary" onClick={() => void onAction('restart')}>Restart</button>
-                  <button className="btn btn-secondary" onClick={() => void onAction('kill')}>Kill</button>
-                  <button className="btn btn-secondary" onClick={() => void onApplyChanges()}>
-                    Apply Changes
-                  </button>
-                  <button
-                    className="btn btn-secondary"
-                    onClick={() => openAppUrl && window.open(openAppUrl, '_blank', 'noopener,noreferrer')}
-                    disabled={!openAppUrl}
-                    title={openAppUrl ? `Open ${openAppUrl}` : 'No exposed host port found'}
-                  >
-                    Open App
-                  </button>
-                  <button className="btn btn-danger" onClick={() => void onRemove()}>Remove</button>
-                </div>
-
-                <div className="containers-detail__split">
-                  <div>
-                    <h3 className="ops-subhead">Logs</h3>
-                    {logsError && (
-                      <p className="containers-logs-error" role="status" data-testid="containers-logs-error">
-                        {logsError}
-                      </p>
-                    )}
-                    <pre className="containers-terminal">{logs || 'Waiting for logs...'}</pre>
-                  </div>
-                  <div>
-                    <h3 className="ops-subhead">Compose</h3>
-                    <p className="containers-detail__path">{composePath}</p>
-                    <CodeMirror
-                      className="containers-editor-cm"
-                      value={composeText}
-                      extensions={[yamlLang()]}
-                      theme={editorTheme}
-                      minHeight="220px"
-                      maxHeight="22rem"
-                      onChange={(value) => setComposeText(value)}
-                    />
-                    <button className="btn btn-secondary" onClick={() => void onSaveCompose()}>
-                      Save Compose
+                <>
+                  <div className="containers-detail__actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => void onAction('start')}
+                      disabled={isRunning || busyAction !== null}
+                    >
+                      {dict.containersActionStart}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => void onAction('stop')}
+                      disabled={!isRunning || busyAction !== null}
+                    >
+                      {dict.containersActionStop}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => void onAction('restart')}
+                      disabled={busyAction !== null}
+                    >
+                      {dict.containersActionRestart}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => void onAction('kill')}
+                      disabled={!isRunning || busyAction !== null}
+                    >
+                      {dict.containersActionKill}
+                    </button>
+                    {openAppUrl ? (
+                      <a
+                        className="btn btn-secondary"
+                        href={openAppUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={openAppUrl}
+                      >
+                        {dict.commonOpenApp}
+                      </a>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      onClick={() => setRemoveDialogOpen(true)}
+                      disabled={busyAction !== null}
+                    >
+                      {dict.containersActionRemove}
                     </button>
                   </div>
-                </div>
 
-                <div>
-                  <h3 className="ops-subhead">.env</h3>
-                  <div className="containers-env-table">
-                    <div className="containers-env-table__head">
-                      <span>Key</span>
-                      <span>Value</span>
-                      <span>Actions</span>
-                    </div>
-                    {envRows.length === 0 ? (
-                      <p className="containers-env-table__empty">{envNotice || 'No variables found.'}</p>
-                    ) : null}
-                    {envRows.map((row) => (
-                      <div className="containers-env-table__row" key={row.id}>
-                        <input
-                          className="input"
-                          value={row.key}
-                          onChange={(e) => updateEnvRow(row.id, 'key', e.target.value)}
-                          placeholder="ENV_KEY"
-                          aria-label="Variable key"
-                        />
-                        <input
-                          className="input"
-                          type={row.isSecret && row.masked ? 'password' : 'text'}
-                          value={row.value}
-                          onChange={(e) => updateEnvRow(row.id, 'value', e.target.value)}
-                          placeholder="value"
-                          aria-label="Variable value"
-                        />
-                        <div className="containers-env-table__actions">
-                          {row.isSecret ? (
-                            <button className="btn btn-secondary" onClick={() => toggleEnvMask(row.id)}>
-                              {row.masked ? 'Show' : 'Hide'}
-                            </button>
-                          ) : null}
-                          <button
-                            className="btn btn-danger"
-                            onClick={() => removeEnvRow(row.id)}
-                            aria-label={row.key ? `Remove variable ${row.key}` : 'Remove variable'}
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      </div>
+                  <div className="containers-tabs" role="tablist" aria-label={dict.containersTitle}>
+                    {(
+                      [
+                        ['overview', dict.containersTabOverview],
+                        ['logs', dict.containersTabLogs],
+                        ['config', dict.containersTabConfig],
+                        ['terminal', dict.containersTabTerminal],
+                      ] as const
+                    ).map(([tabId, label]) => (
+                      <button
+                        key={tabId}
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === tabId}
+                        className={`containers-tab ${activeTab === tabId ? 'is-active' : ''}`}
+                        onClick={() => setActiveTab(tabId)}
+                      >
+                        {label}
+                      </button>
                     ))}
                   </div>
-                  <button className="btn btn-secondary" onClick={addEnvRow}>
-                    Add Variable
-                  </button>
-                  <button className="btn btn-secondary" onClick={() => void onSaveEnv()}>
-                    Save .env
-                  </button>
-                </div>
 
-                <div>
-                  <h3 className="ops-subhead">Exec Terminal</h3>
-                  <ExecTerminal containerId={selectedId} />
-                </div>
-              </>
+                  {activeTab === 'overview' ? (
+                    <div className="containers-overview" role="tabpanel">
+                      <dl className="ops-facts containers-detail__stats">
+                        <div>
+                          <dt className="ops-fact__label">{dict.containersOverviewImage}</dt>
+                          <dd className="ops-fact__value containers-overview__mono">{selected.image}</dd>
+                        </div>
+                        <div>
+                          <dt className="ops-fact__label">{dict.containersOverviewStatus}</dt>
+                          <dd className="ops-fact__value">
+                            {dockerStatusWord(dict, selected.status)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="ops-fact__label">{dict.containersOverviewCpu}</dt>
+                          <dd className="ops-fact__value">
+                            {stats ? `${stats.cpu_percent.toFixed(2)}%` : '—'}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="ops-fact__label">{dict.containersOverviewMemory}</dt>
+                          <dd className="ops-fact__value">
+                            {stats
+                              ? `${stats.memory_usage_mb.toFixed(1)} / ${stats.memory_limit_mb.toFixed(1)} MB`
+                              : '—'}
+                          </dd>
+                        </div>
+                      </dl>
+
+                      <div className="containers-overview__lists">
+                        <div>
+                          <h3 className="ops-subhead">{dict.containersOverviewPorts}</h3>
+                          {publishedPorts.length === 0 ? (
+                            <p className="ops-empty">{dict.containersOverviewNoPorts}</p>
+                          ) : (
+                            <ul className="containers-overview__items">
+                              {publishedPorts.map((port) => (
+                                <li key={port} className="containers-overview__mono">
+                                  {port}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                        <div>
+                          <h3 className="ops-subhead">{dict.containersOverviewMounts}</h3>
+                          {selected.raw.mounts.length === 0 ? (
+                            <p className="ops-empty">{dict.containersOverviewNoMounts}</p>
+                          ) : (
+                            <ul className="containers-overview__items">
+                              {selected.raw.mounts.map((mount, idx) => {
+                                const src =
+                                  typeof mount.source === 'string' && mount.source
+                                    ? mount.source
+                                    : '(volume)';
+                                const dst =
+                                  typeof mount.destination === 'string' && mount.destination
+                                    ? mount.destination
+                                    : '/';
+                                return (
+                                  <li
+                                    key={`${src}-${dst}-${idx}`}
+                                    className="containers-overview__mono"
+                                  >
+                                    {src} → {dst}
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {activeTab === 'logs' ? (
+                    <div role="tabpanel">
+                      <ContainerLogsPanel
+                        containerId={selectedId}
+                        containerName={selected.name}
+                        sanitizeDetail={sanitizeDetail}
+                        onContainerNotFound={handleLogsNotFound}
+                      />
+                    </div>
+                  ) : null}
+
+                  {activeTab === 'config' ? (
+                    <div role="tabpanel">
+                      <ContainerConfigPanel
+                        composeAvailable={composeAvailable}
+                        composePath={composePath}
+                        composeText={composeText}
+                        envRows={envRows}
+                        envNotice={envNotice}
+                        dirty={configDirty}
+                        savingCompose={savingCompose}
+                        savingEnv={savingEnv}
+                        applying={applyingChanges}
+                        onComposeChange={(val) => {
+                          setComposeText(val);
+                          setConfigDirty(true);
+                        }}
+                        onSaveCompose={() => void onSaveCompose()}
+                        onApplyChanges={() => void onApplyChanges()}
+                        onUpdateEnvRow={updateEnvRow}
+                        onToggleEnvMask={toggleEnvMask}
+                        onRemoveEnvRow={removeEnvRow}
+                        onAddEnvRow={addEnvRow}
+                        onSaveEnv={() => void onSaveEnv()}
+                      />
+                    </div>
+                  ) : null}
+
+                  {activeTab === 'terminal' ? (
+                    <div className="containers-terminal-panel" role="tabpanel">
+                      {!isRunning ? (
+                        <p className="ops-empty">{dict.containersTerminalStopped}</p>
+                      ) : (
+                        <>
+                          <div className="containers-terminal-panel__bar">
+                            <label className="containers-toggle" htmlFor="terminal-shell-select">
+                              {dict.containersTerminalShell}
+                              <select
+                                id="terminal-shell-select"
+                                className="input containers-terminal-panel__select"
+                                value={terminalShell}
+                                onChange={(e) =>
+                                  setTerminalShell(e.target.value as '/bin/sh' | '/bin/bash')
+                                }
+                              >
+                                <option value="/bin/sh">/bin/sh</option>
+                                <option value="/bin/bash">/bin/bash</option>
+                              </select>
+                            </label>
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              onClick={() => setTerminalSessionKey((k) => k + 1)}
+                            >
+                              {dict.containersTerminalReconnect}
+                            </button>
+                          </div>
+                          <ExecTerminal
+                            containerId={selectedId}
+                            shell={terminalShell}
+                            sessionKey={terminalSessionKey}
+                          />
+                        </>
+                      )}
+                    </div>
+                  ) : null}
+                </>
               )}
             </div>
           </section>
         </div>
       )}
+
+      <ConfirmDialog
+        open={removeDialogOpen && selected !== null}
+        title={selected ? fill(dict.containersRemoveTitle, { name: selected.name }) : ''}
+        description={dict.containersRemoveDesc}
+        confirmLabel={dict.containersActionRemove}
+        cancelLabel={dict.commonCancel}
+        danger
+        busy={busyAction === 'remove'}
+        checkboxLabel={dict.containersRemoveVolumesOpt}
+        onConfirm={(removeVols) => void handleConfirmRemove(removeVols)}
+        onCancel={() => setRemoveDialogOpen(false)}
+      />
     </div>
   );
 }

@@ -1,35 +1,34 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 import { fetchDomainsOverview, syncDomainRoutes } from '../api/domainsApi';
+import { fill } from '../i18n/dictionary';
+import { useI18n } from '../i18n/LanguageProvider';
 import type { DomainRouteStatus, DomainSslStatus } from '../types/domains';
+import { formatDate } from '../utils/format';
 import './Domains.css';
 
 function getSslBadgeClass(status: DomainSslStatus): string {
   if (status === 'active') return 'badge-success';
   if (status === 'error') return 'badge-danger';
-  if (status === 'disabled') return 'badge-info';
+  if (status === 'disabled' || status === 'local') return 'badge-info';
   return 'badge-warning';
 }
 
-function formatCertCell(route: DomainRouteStatus): string {
-  if (!route.cert_expiry) return 'N/A';
-  const date = new Date(route.cert_expiry);
-  if (Number.isNaN(date.getTime())) return route.cert_expiry;
-
-  const days = route.cert_days_remaining;
-  const suffix = typeof days === 'number' ? ` (${days} days)` : '';
-  return `${date.toLocaleDateString()}${suffix}`;
-}
-
-function formatDnsCell(route: DomainRouteStatus): string {
-  if (route.dns_resolves === null) return 'Not checked';
-  if (!route.dns_resolves) return 'Unresolved';
-  if (route.resolved_ips.length === 0) return 'Resolved';
-  return `Resolved: ${route.resolved_ips.join(', ')}`;
+function isLocalDomain(domain: string | null): boolean {
+  if (!domain) return true;
+  const host = domain.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.lan')) {
+    return true;
+  }
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) {
+    return true;
+  }
+  return false;
 }
 
 export default function Domains() {
+  const { dict, locale } = useI18n();
   const [liveChecks, setLiveChecks] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState('');
@@ -39,15 +38,49 @@ export default function Domains() {
     data,
     isLoading,
     error,
-    isRefetching,
+    isFetching,
     refetch,
   } = useQuery({
     queryKey: ['domains-overview', liveChecks],
     queryFn: () => fetchDomainsOverview(liveChecks),
+    placeholderData: keepPreviousData,
   });
 
   const routes = data?.routes ?? [];
   const activeRoutes = routes.filter((route) => route.ssl_status === 'active').length;
+  const localTarget = isLocalDomain(data?.domain ?? null);
+
+  function formatDnsCell(route: DomainRouteStatus): string {
+    if (route.dns_resolves === null) return dict.domainsDnsNotChecked;
+    if (!route.dns_resolves) return dict.domainsDnsUnresolved;
+    if (route.resolved_ips.length === 0) return dict.domainsDnsResolved;
+    return `${dict.domainsDnsResolved}: ${route.resolved_ips.join(', ')}`;
+  }
+
+  function renderCertCell(route: DomainRouteStatus) {
+    if (!route.cert_expiry && !route.cert_issuer) return '—';
+    const expiryText = route.cert_expiry ? formatDate(route.cert_expiry, locale) : '';
+    const daysText =
+      typeof route.cert_days_remaining === 'number'
+        ? fill(dict.domainsDaysLeft, { days: route.cert_days_remaining })
+        : '';
+
+    return (
+      <div className="domains-cert">
+        {expiryText ? (
+          <span>
+            {expiryText}
+            {daysText ? ` (${daysText})` : ''}
+          </span>
+        ) : null}
+        {route.cert_issuer ? (
+          <span className="domains-cert__meta" title={route.cert_subject ?? undefined}>
+            {route.cert_issuer}
+          </span>
+        ) : null}
+      </div>
+    );
+  }
 
   async function handleSyncRoutes() {
     setSyncError('');
@@ -67,29 +100,34 @@ export default function Domains() {
   return (
     <div className="ops-page">
       <div className="ops-head">
-        <h1 className="ops-head__title">Domains &amp; SSL</h1>
-        <p className="ops-head__lede">
-          Inspect base domain setup, certificate health, and marketplace routes.
-        </p>
+        <h1 className="ops-head__title">{dict.domainsTitle}</h1>
+        <p className="ops-head__lede">{dict.domainsSubtitle}</p>
       </div>
 
       <div className="ops-toolbar">
         <button
+          type="button"
           className="btn btn-secondary"
           onClick={() => setLiveChecks((value) => !value)}
-          disabled={isLoading || isRefetching}
+          disabled={isLoading || isFetching}
         >
-          {liveChecks ? 'Disable Live Checks' : 'Enable Live Checks'}
+          {liveChecks ? dict.domainsDisableLive : dict.domainsEnableLive}
         </button>
         <button
+          type="button"
           className="btn btn-secondary"
           onClick={() => void refetch()}
-          disabled={isLoading || isRefetching}
+          disabled={isLoading || isFetching}
         >
-          {isRefetching ? 'Refreshing...' : 'Refresh'}
+          {isFetching ? dict.commonRefreshing : dict.commonRefresh}
         </button>
-        <button className="btn btn-primary" onClick={() => void handleSyncRoutes()} disabled={syncing}>
-          {syncing ? 'Syncing...' : 'Sync Caddy Routes'}
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => void handleSyncRoutes()}
+          disabled={syncing}
+        >
+          {syncing ? dict.domainsSyncing : dict.domainsSyncRoutes}
         </button>
       </div>
 
@@ -109,50 +147,63 @@ export default function Domains() {
         </div>
       ) : null}
 
-      {isLoading ? <p className="ops-empty">Loading domain configuration...</p> : null}
+      {isLoading && !data ? <p className="ops-empty">{dict.domainsLoading}</p> : null}
 
-      {!isLoading && data ? (
+      {data ? (
         <>
           {!data.configured ? (
             <section className="ops-section">
               <div className="ops-section__body">
-                <h2 className="ops-section__title">Domain setup not initialized</h2>
-                <p className="ops-section__hint">
-                  Complete first-time setup to configure base domain and HTTPS. Once configured,
-                  marketplace routes and SSL checks will appear here.
-                </p>
+                <h2 className="ops-section__title">{dict.domainsNotConfigured}</h2>
+                <p className="ops-section__hint">{dict.domainsNotConfiguredHint}</p>
               </div>
             </section>
           ) : null}
 
           <section className="ops-section">
             <div className="ops-section__head">
-              <h2 className="ops-section__title">Configuration</h2>
+              <h2 className="ops-section__title">{dict.domainsConfigTitle}</h2>
             </div>
             <div className="ops-section__body">
               <dl className="ops-facts">
                 <div>
-                  <dt className="ops-fact__label">Base Domain</dt>
-                  <dd className="ops-fact__value">{data.domain ?? 'Not configured'}</dd>
+                  <dt className="ops-fact__label">{dict.domainsPrimaryDomain}</dt>
+                  <dd className="ops-fact__value">{data.domain ?? '—'}</dd>
                 </div>
                 <div>
-                  <dt className="ops-fact__label">HTTPS Mode</dt>
-                  <dd className="ops-fact__value">
-                    {data.https_enabled ? 'Enabled' : 'Disabled'}
-                    <span className={`badge ${data.https_enabled ? 'badge-success' : 'badge-warning'}`}>
-                      {data.acme_staging ? 'ACME Staging' : 'ACME Production'}
-                    </span>
+                  <dt className="ops-fact__label">{dict.domainsHttpsMode}</dt>
+                  <dd className="ops-fact__value domains-fact__inline">
+                    <span>{data.https_enabled ? dict.domainsHttpsEnabled : dict.domainsHttpsDisabled}</span>
+                    {data.https_enabled ? (
+                      <span
+                        className={`badge ${
+                          localTarget
+                            ? 'badge-info'
+                            : data.acme_staging
+                              ? 'badge-warning'
+                              : 'badge-success'
+                        }`}
+                      >
+                        {localTarget
+                          ? dict.domainsLocalCa
+                          : data.acme_staging
+                            ? dict.domainsAcmeStaging
+                            : dict.domainsAcmeProd}
+                      </span>
+                    ) : null}
                   </dd>
                 </div>
                 <div>
-                  <dt className="ops-fact__label">ACME Email</dt>
-                  <dd className="ops-fact__value">{data.acme_email ?? 'Not configured'}</dd>
+                  <dt className="ops-fact__label">{dict.domainsAcmeEmail}</dt>
+                  <dd className="ops-fact__value">{data.acme_email ?? '—'}</dd>
                 </div>
                 <div>
-                  <dt className="ops-fact__label">Managed Routes</dt>
+                  <dt className="ops-fact__label">{dict.domainsManagedRoutes}</dt>
                   <dd className="ops-fact__value">
                     {routes.length}
-                    <p className="ops-section__hint">{activeRoutes} certificates active</p>
+                    <p className="ops-section__hint">
+                      {fill(dict.domainsActiveCerts, { count: activeRoutes })}
+                    </p>
                   </dd>
                 </div>
               </dl>
@@ -161,7 +212,7 @@ export default function Domains() {
 
           <section className="ops-section">
             <div className="ops-section__head">
-              <h2 className="ops-section__title">Caddy Runtime Files</h2>
+              <h2 className="ops-section__title">{dict.domainsCaddyFiles}</h2>
             </div>
             <div className="ops-section__body">
               <div className="domains-runtime__list">
@@ -170,7 +221,7 @@ export default function Domains() {
                   <span
                     className={`badge ${data.caddy_runtime.generated_globals_exists ? 'badge-success' : 'badge-danger'}`}
                   >
-                    {data.caddy_runtime.generated_globals_exists ? 'present' : 'missing'}
+                    {data.caddy_runtime.generated_globals_exists ? dict.domainsPresent : dict.domainsMissing}
                   </span>
                 </div>
                 <div>
@@ -178,7 +229,7 @@ export default function Domains() {
                   <span
                     className={`badge ${data.caddy_runtime.generated_site_exists ? 'badge-success' : 'badge-danger'}`}
                   >
-                    {data.caddy_runtime.generated_site_exists ? 'present' : 'missing'}
+                    {data.caddy_runtime.generated_site_exists ? dict.domainsPresent : dict.domainsMissing}
                   </span>
                 </div>
                 <div>
@@ -186,11 +237,11 @@ export default function Domains() {
                   <span
                     className={`badge ${data.caddy_runtime.marketplace_routes_exists ? 'badge-success' : 'badge-warning'}`}
                   >
-                    {data.caddy_runtime.marketplace_routes_exists ? 'present' : 'missing'}
+                    {data.caddy_runtime.marketplace_routes_exists ? dict.domainsPresent : dict.domainsMissing}
                   </span>
                 </div>
                 <div>
-                  <span>Marketplace route entries</span>
+                  <span>{dict.domainsRouteEntries}</span>
                   <strong>{data.caddy_runtime.marketplace_route_count}</strong>
                 </div>
               </div>
@@ -199,26 +250,26 @@ export default function Domains() {
 
           <section className="ops-section">
             <div className="ops-section__head">
-              <h2 className="ops-section__title">Domain Routes</h2>
+              <h2 className="ops-section__title">{dict.domainsRoutesTitle}</h2>
               <span className="badge badge-info">
-                {liveChecks ? 'Live checks enabled' : 'Live checks disabled'}
+                {liveChecks ? dict.domainsLiveEnabled : dict.domainsLiveDisabled}
               </span>
             </div>
             <div className="ops-section__body">
               {routes.length === 0 ? (
-                <p className="ops-empty">No domain routes found yet.</p>
+                <p className="ops-empty">{dict.domainsNoRoutes}</p>
               ) : (
-                <div className="ops-scroll" role="region" aria-label="Routes table" tabIndex={0}>
+                <div className="ops-scroll" role="region" aria-label={dict.domainsRoutesTableAria} tabIndex={0}>
                   <table className="ops-table domains-routes__table">
                     <thead>
                       <tr>
-                        <th scope="col">Host</th>
-                        <th scope="col">Source</th>
-                        <th scope="col">Target</th>
-                        <th scope="col">SSL</th>
-                        <th scope="col">DNS</th>
-                        <th scope="col">Certificate</th>
-                        <th scope="col">Notes</th>
+                        <th scope="col">{dict.domainsColHost}</th>
+                        <th scope="col">{dict.domainsColSource}</th>
+                        <th scope="col">{dict.domainsColTarget}</th>
+                        <th scope="col">{dict.domainsColSsl}</th>
+                        <th scope="col">{dict.domainsColDns}</th>
+                        <th scope="col">{dict.domainsColCert}</th>
+                        <th scope="col">{dict.domainsColNotes}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -245,7 +296,7 @@ export default function Domains() {
                             </span>
                           </td>
                           <td>{formatDnsCell(route)}</td>
-                          <td>{formatCertCell(route)}</td>
+                          <td>{renderCertCell(route)}</td>
                           <td className="domains-routes__notes">{route.check_message}</td>
                         </tr>
                       ))}

@@ -18,7 +18,7 @@ from typing import Any, cast
 
 import docker
 import psutil
-from docker.errors import APIError, NotFound
+from docker.errors import APIError, DockerException, NotFound
 
 from app.config import settings
 from app.services.docker_mounts import backend_container
@@ -85,12 +85,13 @@ class DockerService:
         "/var/lib/docker/overlay2",
     )
 
-    def __init__(self) -> None:
-        self.client = docker.from_env()
+    def __init__(self, *, connect_docker: bool = True) -> None:
+        self.client: Any = docker.from_env() if connect_docker else None
 
     def close(self) -> None:
         """Close underlying Docker client resources."""
-        self.client.close()
+        if self.client is not None:
+            self.client.close()
 
     def list_containers(self, all_containers: bool = True) -> list[dict[str, Any]]:
         """Return summarized container list for UI display."""
@@ -101,12 +102,9 @@ class DockerService:
         """Return single container details.
 
         Raises:
-            ValueError: If container does not exist.
+            ValueError: If container does not exist or Docker rejects the call.
         """
-        try:
-            container = self.client.containers.get(container_id)
-        except NotFound as exc:
-            raise ValueError("Container not found") from exc
+        container = self._get_container_or_raise(container_id)
         return self._serialize_container(container, include_details=True)
 
     def start(self, container_id: str) -> None:
@@ -127,7 +125,10 @@ class DockerService:
     def get_stats(self, container_id: str) -> dict[str, Any]:
         """Return lightweight stats for a single container."""
         container = self._get_container_or_raise(container_id)
-        stats = container.stats(stream=False)
+        try:
+            stats = container.stats(stream=False)
+        except APIError as exc:
+            raise ValueError(f"Docker API error: {exc.explanation}") from exc
         return {
             "id": container.short_id,
             "name": container.name,
@@ -184,6 +185,21 @@ class DockerService:
         Returns:
             Updated file path.
         """
+        if not content or not content.strip():
+            raise ValueError("Compose content cannot be empty")
+        try:
+            import yaml  # type: ignore[import-untyped]
+
+            parsed = yaml.safe_load(content)
+            if not isinstance(parsed, dict):
+                raise ValueError("Compose file must be a valid YAML mapping")
+        except ImportError:
+            pass
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError(f"Invalid Compose YAML: {exc}") from exc
+
         container = self._get_container_or_raise(container_id)
         path = self._resolve_compose_file(container)
         try:
@@ -195,7 +211,7 @@ class DockerService:
     def get_env(self, container_id: str) -> dict[str, str]:
         """Return env vars inferred from running container configuration."""
         container = self._get_container_or_raise(container_id)
-        raw_env = container.attrs.get("Config", {}).get("Env", [])
+        raw_env = container.attrs.get("Config", {}).get("Env", []) or []
         env: dict[str, str] = {}
         for item in raw_env:
             if "=" in item:
@@ -208,6 +224,14 @@ class DockerService:
 
         If no compose env file label is available, raises ValueError.
         """
+        for key, value in env.items():
+            if not key.strip() or any(ch in key for ch in ("\r", "\n", "=")):
+                raise ValueError(f"Invalid environment variable key: {key!r}")
+            if "\r" in value or "\n" in value:
+                raise ValueError(
+                    f"Environment value for '{key}' cannot contain newline characters"
+                )
+
         container = self._get_container_or_raise(container_id)
         path = self._resolve_env_file(container)
         # Before the new values land, turn an untouched generated app into an
@@ -230,7 +254,7 @@ class DockerService:
         container = self._get_container_or_raise(container_id)
         directory = self._project_directory(container)
         files = self._compose_files(container)
-        labels = container.attrs["Config"]["Labels"]
+        labels = container.attrs.get("Config", {}).get("Labels") or {}
         command = ["docker", "compose"]
         if os.getenv("HOMELAB_DATA_MOUNT"):
             # Compose resolves relative bind paths on its client, while Docker
@@ -482,8 +506,10 @@ class DockerService:
             ) from last_error
         raise ValueError("Failed to start exec shell")
 
-    def open_exec_socket_with_command(self, container_id: str, command: list[str]) -> Any:
-        """Open an exec socket using a pre-resolved command list."""
+    def open_exec_session_with_command(
+        self, container_id: str, command: list[str]
+    ) -> tuple[str, Any]:
+        """Open an exec session using a pre-resolved command list, returning (exec_id, socket)."""
         container = self._get_container_or_raise(container_id)
         if container.status != "running":
             raise ValueError("Container must be running to open exec terminal")
@@ -497,14 +523,30 @@ class DockerService:
                 tty=True,
                 workdir="/",
             )
-            return low_level.exec_start(
-                exec_config["Id"],
+            exec_id = str(exec_config["Id"])
+            sock = low_level.exec_start(
+                exec_id,
                 tty=True,
                 stream=False,
                 socket=True,
             )
+            return exec_id, sock
         except APIError as exc:
             raise ValueError(f"Failed to open exec socket: {exc.explanation}") from exc
+
+    def open_exec_socket_with_command(self, container_id: str, command: list[str]) -> Any:
+        """Open an exec socket using a pre-resolved command list."""
+        _, sock = self.open_exec_session_with_command(container_id, command)
+        return sock
+
+    def resize_exec(self, exec_id: str, cols: int, rows: int) -> None:
+        """Resize an active container exec TTY."""
+        if not exec_id or cols < 1 or rows < 1:
+            return
+        try:
+            self.client.api.exec_resize(exec_id, height=rows, width=cols)
+        except (APIError, DockerException):
+            pass
 
     def resolve_exec_command(self, container_id: str, command: str = "/bin/sh") -> list[str]:
         """Resolve a working interactive shell command for docker exec."""
@@ -541,10 +583,28 @@ class DockerService:
         raise ValueError("No supported shell found in container image")
 
     def list_volumes(self) -> list[dict[str, Any]]:
-        """List docker volumes with useful metadata for the UI."""
+        """List docker volumes with accurate usage counts, owners, and sizes."""
         volumes = self.client.volumes.list()
         rows = [self._serialize_volume(volume) for volume in volumes]
         by_name = {str(row.get("name", "")): row for row in rows}
+
+        # Populate exact size/ref_count from Docker /system/df when available.
+        try:
+            df_data = self.client.df()
+            for entry in (df_data or {}).get("Volumes") or []:
+                vol_name = str(entry.get("Name", ""))
+                row = by_name.get(vol_name)
+                if row is None:
+                    continue
+                usage = entry.get("UsageData") or {}
+                size_val = int(usage.get("Size", 0) or 0)
+                if size_val > 0:
+                    row["size_bytes"] = size_val
+                df_refs = int(usage.get("RefCount", 0) or 0)
+                if df_refs > int(row.get("ref_count", 0) or 0):
+                    row["ref_count"] = df_refs
+        except Exception:
+            pass
 
         for container in self.client.containers.list(all=True):
             owner = self._volume_owner_label(container)
@@ -559,6 +619,12 @@ class DockerService:
                 used_by = by_name[volume_name].setdefault("used_by", [])
                 if isinstance(used_by, list) and owner not in used_by:
                     used_by.append(owner)
+
+        for row in rows:
+            used_by = row.get("used_by") or []
+            ref_count = max(int(row.get("ref_count", 0) or 0), len(used_by))
+            row["ref_count"] = ref_count
+            row["in_use"] = ref_count > 0
 
         return [row for row in rows if not self._is_hidden_volume(row)]
 
@@ -638,6 +704,14 @@ class DockerService:
             ref_count = int((volume.attrs.get("UsageData") or {}).get("RefCount", 0))
             if ref_count > 0:
                 raise ValueError("Volume is in use and cannot be removed")
+            # Docker /volumes/{name} leaves UsageData null; verify container mounts directly.
+            for container in self.client.containers.list(all=True):
+                mounts = container.attrs.get("Mounts", []) if hasattr(container, "attrs") else []
+                if any(
+                    m.get("Type") == "volume" and str(m.get("Name", "")) == volume_name
+                    for m in mounts
+                ):
+                    raise ValueError("Volume is in use and cannot be removed")
             volume.remove(force=False)
         except NotFound as exc:
             raise ValueError("Volume not found") from exc
@@ -703,12 +777,37 @@ class DockerService:
         )
 
     def list_networks(self) -> list[dict[str, Any]]:
-        """List docker networks with useful metadata for the UI."""
+        """List docker networks with accurate attached-container counts."""
         networks = self.client.networks.list()
+
+        # Docker Engine's /networks list often omits the Containers map; tally
+        # memberships in a single containers.list(all=True) pass.
+        attached_by_id: dict[str, set[str]] = {}
+        attached_by_name: dict[str, set[str]] = {}
+        try:
+            for container in self.client.containers.list(all=True):
+                cid = str(getattr(container, "id", "") or getattr(container, "short_id", ""))
+                net_map = (
+                    container.attrs.get("NetworkSettings", {}).get("Networks") or {}
+                    if hasattr(container, "attrs")
+                    else {}
+                )
+                for net_name, net_info in net_map.items():
+                    attached_by_name.setdefault(str(net_name), set()).add(cid)
+                    net_id = str((net_info or {}).get("NetworkID") or "")
+                    if net_id:
+                        attached_by_id.setdefault(net_id, set()).add(cid)
+        except Exception:
+            pass
+
         payload: list[dict[str, Any]] = []
         for network in networks:
             name = network.name
-            attached = len((network.attrs.get("Containers") or {}).keys())
+            direct_attached = len((network.attrs.get("Containers") or {}).keys())
+            scanned_attached = len(
+                attached_by_id.get(network.id, set()) | attached_by_name.get(name, set())
+            )
+            attached = max(direct_attached, scanned_attached)
             is_protected = name in self.PROTECTED_NETWORKS
             payload.append(
                 {
@@ -754,22 +853,29 @@ class DockerService:
             raise ValueError(f"Docker API error: {exc.explanation}") from exc
 
     def _serialize_container(self, container: Any, include_details: bool = False) -> dict[str, Any]:
-        labels = container.attrs.get("Config", {}).get("Labels", {}) or {}
+        config = container.attrs.get("Config") or {}
+        labels = config.get("Labels") or {}
+        # Read image directly from container attrs to avoid N+1 GET /images/{id}
+        # calls and ImageNotFound crashes when an image was pruned.
+        image_name = str(config.get("Image") or "")
+        if not image_name:
+            raw_image = str(container.attrs.get("Image") or "")
+            image_name = raw_image.removeprefix("sha256:")[:12] if raw_image else "unknown"
         payload: dict[str, Any] = {
             "id": container.short_id,
             "name": container.name,
             "status": container.status,
-            "image": container.image.tags[0] if container.image.tags else container.image.short_id,
+            "image": image_name,
             "created": container.attrs.get("Created"),
             "labels": labels,
-            "ports": container.attrs.get("NetworkSettings", {}).get("Ports", {}),
+            "ports": (container.attrs.get("NetworkSettings") or {}).get("Ports") or {},
         }
         if include_details:
             payload["raw"] = {
-                "command": container.attrs.get("Config", {}).get("Cmd"),
-                "entrypoint": container.attrs.get("Config", {}).get("Entrypoint"),
-                "mounts": container.attrs.get("Mounts", []),
-                "env_count": len(container.attrs.get("Config", {}).get("Env", [])),
+                "command": config.get("Cmd"),
+                "entrypoint": config.get("Entrypoint"),
+                "mounts": container.attrs.get("Mounts") or [],
+                "env_count": len(config.get("Env") or []),
             }
         return payload
 
@@ -817,7 +923,7 @@ class DockerService:
 
     def _compose_files(self, container: Any) -> list[Path]:
         directory = self._project_directory(container)
-        labels = container.attrs["Config"]["Labels"]
+        labels = (container.attrs.get("Config") or {}).get("Labels") or {}
         configured = str(labels.get("com.docker.compose.project.config_files") or "")
         if configured and labels.get("com.homelab.managed") != "true":
             files = []

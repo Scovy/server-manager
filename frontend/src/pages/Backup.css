@@ -10,6 +10,17 @@
   min-width: 680px;
 }
 
+.backup-table__filename {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.backup-table__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
 @media (max-width: 768px) {
   .backup-restore {
     grid-template-columns: 1fr;

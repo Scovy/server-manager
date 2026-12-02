@@ -8,13 +8,17 @@ Endpoints:
 """
 
 import asyncio
+import ipaddress
 import json
 import logging
+import socket
 import time
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,10 +28,8 @@ from app.dependencies.auth import WS_PROTOCOL
 from app.models.metrics_history import MetricsHistory
 from app.models.setting import Setting
 from app.services.alerts import ALERT_CONFIG_KEY, load_alert_config
+from app.services.metrics_broadcaster import MetricsBroadcaster
 from app.services.metrics_service import (
-    ContainerStat,
-    ContainerSummary,
-    MetricsSnapshot,
     metrics_service,
 )
 
@@ -40,6 +42,13 @@ streams = APIRouter()
 WS_INTERVAL = settings.METRICS_WS_INTERVAL_SECONDS
 CONTAINER_REFRESH_INTERVAL = settings.METRICS_CONTAINER_REFRESH_SECONDS
 
+broadcaster = MetricsBroadcaster(
+    get_service=lambda: metrics_service,
+    get_ws_interval=lambda: WS_INTERVAL,
+    get_container_interval=lambda: CONTAINER_REFRESH_INTERVAL,
+    get_monotonic=lambda: time.monotonic(),
+)
+
 # ── WebSocket /ws/metrics ──────────────────────────────────────────────────────
 
 
@@ -47,96 +56,27 @@ CONTAINER_REFRESH_INTERVAL = settings.METRICS_CONTAINER_REFRESH_SECONDS
 async def ws_metrics(websocket: WebSocket) -> None:
     """WebSocket endpoint that pushes live system metrics on each interval tick.
 
-    Sends a JSON object matching the ``MetricsSnapshot`` schema on each tick.
-    Clients should reconnect with exponential backoff on disconnect.
-
-    Message shape::
-
-        {
-          "timestamp": "2026-11-23T12:00:00.123456Z",
-          "cpu_percent": 12.4,
-          "ram_percent": 48.3,
-          "ram_used_mb": 7812,
-          "ram_total_mb": 16192,
-          "disk_percent": 55.0,
-          "disk_used_gb": 110.5,
-          "disk_total_gb": 200.0,
-          "disk_free_gb": 89.5,
-          "disk_source": "overlay",
-          "net_bytes_sent": 12345678,
-          "net_bytes_recv": 98765432,
-          "containers": [
-            {"id": "abc123", "name": "nginx", "status": "running",
-             "cpu_percent": 0.5, "mem_usage_mb": 64.0, "mem_limit_mb": 512.0}
-          ],
-          "container_summary": {"running": 2, "total": 5, "unhealthy": 1, "restarting": 0}
-        }
-
-    ``timestamp`` is server-side UTC ("Z") of the host sample, not the end of
-    the Docker stats pass. ``container_summary`` is ``null`` until a reliable
-    Docker listing has been fetched — it is never guessed.
+    Subscribers share one background ``MetricsBroadcaster`` so multiple tabs do
+    not multiply Docker stats polling or corrupt ``psutil.cpu_percent()``.
     """
     await websocket.accept(subprotocol=WS_PROTOCOL)
     logger.info("WebSocket client connected: %s", websocket.client)
 
-    last_containers: list[ContainerStat] = []
-    last_summary: ContainerSummary | None = None
-    # Time of the last COMPLETED refresh attempt (None = never attempted).
-    # An empty container list / null summary is a valid state, so throttling
-    # must not key off the data — only off this timestamp.
-    last_container_refresh: float | None = None
-    container_refresh_task: asyncio.Task[MetricsSnapshot] | None = None
-
+    queue = broadcaster.subscribe()
     try:
-        # Send host-level metrics immediately so dashboard cards render on refresh
-        # without waiting for Docker container stats collection.
-        initial_snapshot = await metrics_service.get_snapshot(include_containers=False)
-        await websocket.send_text(initial_snapshot.model_dump_json())
-
         while True:
-            now_monotonic = time.monotonic()
-
-            if container_refresh_task and container_refresh_task.done():
-                try:
-                    container_snapshot = container_refresh_task.result()
-                    last_containers = container_snapshot.containers
-                    last_summary = container_snapshot.container_summary
-                except Exception as e:
-                    # Keep the last known stats, but never guess the summary.
-                    last_summary = None
-                    logger.debug("Container refresh task failed: %s", e)
-                finally:
-                    # Throttle from the finished ATTEMPT — success, empty list
-                    # or exception — so failures don't trigger per-tick retries.
-                    last_container_refresh = now_monotonic
-                    container_refresh_task = None
-
-            # First refresh fires immediately; afterwards the interval applies
-            # regardless of an empty result, null summary or a failed attempt.
-            if container_refresh_task is None and (
-                last_container_refresh is None
-                or (now_monotonic - last_container_refresh) >= CONTAINER_REFRESH_INTERVAL
-            ):
-                container_refresh_task = asyncio.create_task(
-                    metrics_service.get_snapshot(include_containers=True)
-                )
-
-            snapshot = await metrics_service.get_snapshot(include_containers=False)
-            snapshot = snapshot.model_copy(
-                update={"containers": last_containers, "container_summary": last_summary}
-            )
-
-            await websocket.send_text(snapshot.model_dump_json())
-            await asyncio.sleep(WS_INTERVAL)
-
+            payload = await queue.get()
+            await websocket.send_text(payload)
     except WebSocketDisconnect:
         logger.info("WebSocket client disconnected: %s", websocket.client)
     except Exception as e:
         logger.error("WebSocket error: %s", e)
-        await websocket.close()
+        try:
+            await websocket.close()
+        except Exception:
+            pass
     finally:
-        if container_refresh_task and not container_refresh_task.done():
-            container_refresh_task.cancel()
+        await broadcaster.unsubscribe(queue)
 
 
 # ── GET /api/metrics/history ───────────────────────────────────────────────────
@@ -251,39 +191,81 @@ async def get_alert_config(db: AsyncSession = Depends(get_db)) -> dict[str, Any]
 # ── PUT /api/metrics/alerts ────────────────────────────────────────────────────
 
 
+class AlertConfigUpdatePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    cpu_threshold: float | None = Field(default=None)
+    ram_threshold: float | None = Field(default=None)
+    disk_threshold: float | None = Field(default=None)
+    webhook_url: str | None = Field(default=None, max_length=2048)
+
+
+def _validate_webhook_url(raw_url: str) -> str:
+    url = raw_url.strip()
+    if not url:
+        return ""
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise HTTPException(
+            status_code=400,
+            detail="Webhook URL must be a valid http:// or https:// URL",
+        )
+    if settings.ALLOW_PRIVATE_WEBHOOKS:
+        return url
+
+    host = parsed.hostname.lower()
+    if host in {"localhost", "host.docker.internal"} or host.endswith(
+        (".local", ".internal", ".localhost")
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Webhook URL cannot target local or internal hosts",
+        )
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            raise HTTPException(
+                status_code=400,
+                detail="Webhook URL cannot target private or loopback IP addresses",
+            )
+    except ValueError:
+        # Hostname — optionally verify resolved IPs if DNS responds.
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+            for info in infos:
+                addr = info[4][0]
+                if not isinstance(addr, str):
+                    continue
+                ip = ipaddress.ip_address(addr)
+                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Webhook URL resolves to a private or loopback IP address",
+                    )
+        except OSError:
+            pass
+    return url
+
+
 @router.put("/api/metrics/alerts")
 async def update_alert_config(
-    config: dict[str, Any],
+    config: AlertConfigUpdatePayload,
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """Update alert threshold configuration.
-
-    Validates that threshold values are in the 0–100 range, then persists
-    the config to the ``settings`` table under the key ``alert_config``.
-
-    Args:
-        config: Dict with optional keys: cpu_threshold, ram_threshold,
-                disk_threshold (int 0–100) and webhook_url (str).
-        db: Async database session.
-
-    Returns:
-        The updated configuration.
-
-    Raises:
-        HTTPException 400: If a threshold value is out of range.
-    """
-    from fastapi import HTTPException
-
+    """Update alert threshold configuration with strict schema and SSRF validation."""
     current = await load_alert_config(db)
-    current.update(config)
+    updates = config.model_dump(exclude_none=True)
+    current.update(updates)
 
     # Validate thresholds are in 0–100
     for key in ("cpu_threshold", "ram_threshold", "disk_threshold"):
         value = current.get(key)
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 100:
             raise HTTPException(status_code=400, detail=f"{key} must be between 0 and 100")
-    if not isinstance(current.get("webhook_url"), str):
-        raise HTTPException(status_code=400, detail="Webhook URL must be a string")
+
+    current["webhook_url"] = await asyncio.to_thread(
+        _validate_webhook_url, str(current.get("webhook_url") or "")
+    )
 
     serialized = json.dumps(current)
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -54,7 +56,7 @@ async def setup_status(db: AsyncSession = Depends(get_db)) -> dict[str, object]:
 async def setup_preflight(request: SetupRequest) -> dict[str, object]:
     """Validate setup payload and host capabilities before initialization."""
     payload = _to_payload(request)
-    result = run_preflight(payload)
+    result = await asyncio.to_thread(run_preflight, payload)
     return {
         "valid": result.valid,
         "errors": [issue.__dict__ for issue in result.errors],

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   CartesianGrid,
   Legend,
@@ -26,7 +27,7 @@ interface NetworkChartProps {
   ticks: number[];
 }
 
-export default function NetworkChart({
+function NetworkChart({
   title,
   data,
   currentRx,
@@ -36,7 +37,11 @@ export default function NetworkChart({
 }: NetworkChartProps) {
   const { dict, locale, formatNumber } = useI18n();
   const formatMinute = (ts: number) =>
-    new Date(ts).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+    new Date(ts).toLocaleTimeString(locale, {
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
   const rx = currentRx === null ? '—' : formatRate(currentRx, formatNumber);
   const tx = currentTx === null ? '—' : formatRate(currentTx, formatNumber);
   // aria states null rates as unavailable; the visible '—' is display-only
@@ -146,3 +151,5 @@ export default function NetworkChart({
     </article>
   );
 }
+
+export default memo(NetworkChart);

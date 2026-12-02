@@ -6,10 +6,9 @@
   gap: var(--space-sm);
 }
 
-/* Three different tables share one width floor; the ops-scroll region
-   around each one keeps the scrolling local and labeled. */
+/* Balanced width floor so Actions stays visible without clipping on 1280px viewports. */
 .docker-resource-table {
-  min-width: 860px;
+  min-width: 680px;
 }
 
 .docker-resource-table__truncate {
@@ -22,19 +21,19 @@
 }
 
 .docker-resource-table__truncate--name {
-  max-width: 340px;
+  max-width: 180px;
 }
 
 .docker-resource-table__truncate--owner {
-  max-width: 260px;
+  max-width: 140px;
 }
 
 .docker-resource-table__truncate--mountpoint {
-  max-width: 560px;
+  max-width: 180px;
 }
 
 .docker-resource-table__truncate--device {
-  max-width: 180px;
+  max-width: 130px;
 }
 
 @media (max-width: 768px) {
@@ -46,6 +45,6 @@
   .docker-resource-table__truncate--owner,
   .docker-resource-table__truncate--mountpoint,
   .docker-resource-table__truncate--device {
-    max-width: 220px;
+    max-width: 180px;
   }
 }

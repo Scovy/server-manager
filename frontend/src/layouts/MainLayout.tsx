@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import Icon from '../components/Icon';
 import type { IconName } from '../components/Icon';
@@ -36,9 +36,6 @@ interface NavGroup {
   title: string;
   items: NavItem[];
 }
-
-/** Routes already localized below; other pages stay EN until their owners ship. */
-const translatedPaths = ['/dashboard', '/settings'];
 
 function navGroups(dict: Dictionary): NavGroup[] {
   return [
@@ -77,14 +74,8 @@ export default function MainLayout() {
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const navigate = useNavigate();
-  const { pathname } = useLocation();
   const { user, signOut } = useAuth();
   const { lang, dict, setLang } = useI18n();
-
-  // Out-of-scope pages still render English: mark their content with
-  // lang="en" while the document language is Polish (no attribute in EN).
-  const scopedPath = translatedPaths.some((p) => pathname.startsWith(p));
-  const foreignContentLang = lang === 'pl' && !scopedPath ? 'en' : undefined;
 
   // Disclosure opens with focus inside the nav (Baseline disclosure menu);
   // the Menu button only exists on mobile, so this never fires on desktop.
@@ -142,7 +133,7 @@ export default function MainLayout() {
             aria-controls="app-nav-region"
             onClick={() => setMenuOpen((open) => !open)}
           >
-            <Icon name="menu" />
+            <Icon name={menuOpen ? 'close' : 'menu'} />
             <span>{menuOpen ? dict.navCloseMenu : dict.navMenu}</span>
           </button>
           <button
@@ -206,7 +197,12 @@ export default function MainLayout() {
                 {dict.navSignedInAs} <span className="rail__user-name">{user.username}</span>
               </p>
             )}
-            <button type="button" className="rail__signout" onClick={() => void handleSignOut()}>
+            <button
+              type="button"
+              className="rail__signout"
+              title={collapsed ? dict.navSignOut : undefined}
+              onClick={() => void handleSignOut()}
+            >
               <Icon name="signout" />
               <span className="rail__signout-label">{dict.navSignOut}</span>
             </button>
@@ -216,7 +212,7 @@ export default function MainLayout() {
       </aside>
 
       <main id="main-content" tabIndex={-1} className="content">
-        <div className="content__inner animate-fade-in" lang={foreignContentLang}>
+        <div className="content__inner animate-fade-in">
           <Outlet />
         </div>
       </main>

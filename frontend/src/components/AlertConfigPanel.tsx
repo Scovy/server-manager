@@ -12,7 +12,7 @@
  * load is stated with a Retry instead of an eternal "Loading".
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { fetchAlertConfig, updateAlertConfig } from '../api/metricsApi';
 import type { AlertConfig } from '../types/metrics';
@@ -28,15 +28,41 @@ function failureOf(err: unknown): Failure {
   return { backend: err instanceof Error ? err.message : null };
 }
 
-export default function AlertConfigPanel() {
-  const [expanded, setExpanded] = useState(false);
+type ThresholdKey = 'cpu_threshold' | 'ram_threshold' | 'disk_threshold';
+
+export default function AlertConfigPanel({ initialExpanded = false }: { initialExpanded?: boolean }) {
+  const [expanded, setExpanded] = useState(initialExpanded);
   const [config, setConfig] = useState<AlertConfig | null>(null);
+  const [drafts, setDrafts] = useState<Record<ThresholdKey, string>>({
+    cpu_threshold: '',
+    ram_threshold: '',
+    disk_threshold: '',
+  });
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<Failure | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<Failure | null>(null);
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { dict } = useI18n();
+
+  useEffect(() => {
+    if (initialExpanded) setExpanded(true);
+  }, [initialExpanded]);
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+    };
+  }, []);
+
+  const syncDrafts = (loaded: AlertConfig) => {
+    setDrafts({
+      cpu_threshold: String(loaded.cpu_threshold),
+      ram_threshold: String(loaded.ram_threshold),
+      disk_threshold: String(loaded.disk_threshold),
+    });
+  };
 
   // Load once per expansion while no config and no failure is recorded;
   // clearing the failure (Retry) lets this effect fire again.
@@ -45,6 +71,7 @@ export default function AlertConfigPanel() {
     fetchAlertConfig()
       .then((loaded) => {
         setConfig(loaded);
+        syncDrafts(loaded);
         setLoadError(null);
       })
       .catch((err: unknown) => setLoadError(failureOf(err)))
@@ -55,19 +82,34 @@ export default function AlertConfigPanel() {
     if (expanded && !config && !loading && !loadError) loadConfig();
   }, [expanded, config, loading, loadError, loadConfig]);
 
+  const clampThreshold = (raw: string, fallback: number): number => {
+    const parsed = parseInt(raw, 10);
+    if (Number.isNaN(parsed)) return fallback;
+    return Math.max(1, Math.min(100, parsed));
+  };
+
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!config) return;
+
+    const payload: AlertConfig = {
+      ...config,
+      cpu_threshold: clampThreshold(drafts.cpu_threshold, config.cpu_threshold),
+      ram_threshold: clampThreshold(drafts.ram_threshold, config.ram_threshold),
+      disk_threshold: clampThreshold(drafts.disk_threshold, config.disk_threshold),
+    };
 
     setSaving(true);
     setSaved(false);
     setSaveError(null);
 
     try {
-      const updated = await updateAlertConfig(config);
+      const updated = await updateAlertConfig(payload);
       setConfig(updated);
+      syncDrafts(updated);
       setSaved(true);
-      setTimeout(() => setSaved(false), 3000);
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = setTimeout(() => setSaved(false), 3000);
     } catch (err: unknown) {
       setSaveError(failureOf(err));
     } finally {
@@ -75,11 +117,19 @@ export default function AlertConfigPanel() {
     }
   };
 
-  const handleNumChange = (field: keyof AlertConfig, value: string) => {
+  const handleNumChange = (field: ThresholdKey, value: string) => {
+    setDrafts((prev) => ({ ...prev, [field]: value }));
     const num = parseInt(value, 10);
-    if (!isNaN(num) && config) {
-      setConfig({ ...config, [field]: Math.max(0, Math.min(100, num)) });
+    if (!Number.isNaN(num) && config) {
+      setConfig({ ...config, [field]: Math.max(1, Math.min(100, num)) });
     }
+  };
+
+  const handleNumBlur = (field: ThresholdKey) => {
+    if (!config) return;
+    const clamped = clampThreshold(drafts[field], config[field]);
+    setConfig({ ...config, [field]: clamped });
+    setDrafts((prev) => ({ ...prev, [field]: String(clamped) }));
   };
 
   return (
@@ -150,8 +200,9 @@ export default function AlertConfigPanel() {
                     className="input"
                     min="1"
                     max="100"
-                    value={config.cpu_threshold}
+                    value={drafts.cpu_threshold}
                     onChange={(e) => handleNumChange('cpu_threshold', e.target.value)}
+                    onBlur={() => handleNumBlur('cpu_threshold')}
                   />
                 </div>
                 <div className="alert-panel__field">
@@ -162,8 +213,9 @@ export default function AlertConfigPanel() {
                     className="input"
                     min="1"
                     max="100"
-                    value={config.ram_threshold}
+                    value={drafts.ram_threshold}
                     onChange={(e) => handleNumChange('ram_threshold', e.target.value)}
+                    onBlur={() => handleNumBlur('ram_threshold')}
                   />
                 </div>
                 <div className="alert-panel__field">
@@ -174,8 +226,9 @@ export default function AlertConfigPanel() {
                     className="input"
                     min="1"
                     max="100"
-                    value={config.disk_threshold}
+                    value={drafts.disk_threshold}
                     onChange={(e) => handleNumChange('disk_threshold', e.target.value)}
+                    onBlur={() => handleNumBlur('disk_threshold')}
                   />
                 </div>
               </div>

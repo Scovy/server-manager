@@ -1,5 +1,6 @@
 """Health check endpoint for monitoring service status."""
 
+import asyncio
 from typing import Any
 
 import docker
@@ -13,31 +14,17 @@ from app.database import get_db
 router = APIRouter(prefix="/api", tags=["system"])
 
 
+def _ping_docker() -> None:
+    client = docker.from_env()
+    try:
+        client.ping()
+    finally:
+        client.close()
+
+
 @router.get("/health")
 async def health_check(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
-    """Return the health status of all system components.
-
-    Checks:
-    - **backend**: Always OK if this endpoint responds.
-    - **database**: Executes a simple query against SQLite.
-    - **docker**: Attempts to ping the Docker Engine via socket.
-
-    Returns:
-        JSON with status of each component and the app version.
-
-    Example response:
-    ```json
-    {
-        "status": "ok",
-        "version": "0.1.0",
-        "components": {
-            "backend": "ok",
-            "database": "ok",
-            "docker": "ok"
-        }
-    }
-    ```
-    """
+    """Return the health status of all system components."""
     components: dict[str, str] = {"backend": "ok"}
 
     # Check database connectivity
@@ -47,12 +34,10 @@ async def health_check(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     except Exception as e:
         components["database"] = f"error: {e}"
 
-    # Check Docker Engine connectivity
+    # Check Docker Engine connectivity without blocking the asyncio event loop
     try:
-        client = docker.from_env()
-        client.ping()
+        await asyncio.to_thread(_ping_docker)
         components["docker"] = "ok"
-        client.close()
     except Exception as e:
         components["docker"] = f"error: {e}"
 

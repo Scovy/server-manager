@@ -1,19 +1,15 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { login } from '../api/authApi';
 import { useAuth } from '../auth/AuthContext';
+import { useI18n } from '../i18n/LanguageProvider';
 import AuthLayout from '../layouts/AuthLayout';
 
-/**
- * Login page — authentication entry point.
- *
- * Rendered on the shared municipal AuthLayout: petrol identity panel with
- * composed context beside the sign-in form on paper.
- */
 export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
   const { establishSession } = useAuth();
+  const { dict } = useI18n();
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -22,10 +18,20 @@ export default function Login() {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const totpInputRef = useRef<HTMLInputElement | null>(null);
 
-  const redirectTarget = (
-    location.state as { from?: { pathname?: string } } | undefined
-  )?.from?.pathname ?? '/dashboard';
+  const from = (
+    location.state as { from?: { pathname?: string; search?: string; hash?: string } } | undefined
+  )?.from;
+  const redirectTarget = from?.pathname
+    ? `${from.pathname}${from.search ?? ''}${from.hash ?? ''}`
+    : '/dashboard';
+
+  useEffect(() => {
+    if (twoFactorRequired) {
+      totpInputRef.current?.focus();
+    }
+  }, [twoFactorRequired]);
 
   function resetTwoFactorChallenge() {
     if (!twoFactorRequired) return;
@@ -64,22 +70,22 @@ export default function Login() {
 
   return (
     <AuthLayout
-      title="Sign in"
-      subtitle="Sign in to manage your server."
+      title={dict.authSignInTitle}
+      subtitle={dict.authSignInLead}
       lead="Server operations in the browser, without opening SSH for routine tasks."
       points={[
-        'Host metrics and system health at a glance',
-        'Docker containers, volumes, and networks',
-        'Apps installed from Compose templates',
-        'Caddy domain routing and TLS certificates',
-        'Backups and restore',
+        dict.navDashboard,
+        dict.navContainers,
+        dict.navMarketplace,
+        dict.navDomains,
+        dict.navBackup,
       ]}
       panelMeta="Version 0.1.0 · Self-hosted"
     >
       <form className="auth-form" onSubmit={handleSubmit} id="login-form">
         {error && (
           <div className="notice notice--error" role="alert">
-            <span className="notice__stamp notice__stamp--error">Error</span>
+            <span className="notice__stamp notice__stamp--error">{dict.setupErrorStamp}</span>
             {error}
           </div>
         )}
@@ -92,7 +98,7 @@ export default function Login() {
 
         <div className="auth-field">
           <label className="label" htmlFor="username">
-            Username
+            {dict.authUsername}
           </label>
           <input
             id="username"
@@ -112,7 +118,7 @@ export default function Login() {
 
         <div className="auth-field">
           <label className="label" htmlFor="password">
-            Password
+            {dict.authPassword}
           </label>
           <input
             id="password"
@@ -132,9 +138,10 @@ export default function Login() {
         {twoFactorRequired ? (
           <div className="auth-field">
             <label className="label" htmlFor="totp-code">
-              Two-Factor Code
+              {dict.authTotpLabel}
             </label>
             <input
+              ref={totpInputRef}
               id="totp-code"
               className="input"
               type="text"
@@ -158,10 +165,12 @@ export default function Login() {
           {loading ? (
             <>
               <span className="btn-spinner animate-spin" aria-hidden="true" />
-              {twoFactorRequired ? 'Verifying...' : 'Signing in...'}
+              {twoFactorRequired ? dict.securityVerifying : dict.authSigningIn}
             </>
+          ) : twoFactorRequired ? (
+            dict.authVerify2faBtn
           ) : (
-            twoFactorRequired ? 'Verify 2FA' : 'Sign in'
+            dict.authSignInBtn
           )}
         </button>
       </form>

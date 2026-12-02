@@ -158,3 +158,28 @@ async def test_me_and_two_factor_setup_verify(client: AsyncClient, async_db: Asy
     user = row.scalar_one_or_none()
     assert user is not None
     assert user.totp_secret is not None
+
+
+@pytest.mark.asyncio
+async def test_refresh_cookie_secure_behind_https_proxy_and_cleared_on_401(
+    client: AsyncClient, async_db: AsyncSession
+):
+    async_db.add(Setting(key="setup_initialized", value="true"))
+    await async_db.flush()
+    res = await client.post(
+        "/api/auth/bootstrap",
+        json={"username": "proxyadmin", "password": "secretpassword1"},
+        headers={"X-Forwarded-Proto": "https"},
+    )
+    assert res.status_code == 200
+    set_cookie = res.headers.get("set-cookie", "").lower()
+    assert "refresh_token=" in set_cookie
+    assert "secure" in set_cookie
+
+    # Corrupt refresh token and verify 401 still clears the cookie via Set-Cookie.
+    client.cookies.set("refresh_token", "invalid.jwt.token")
+    bad_refresh = await client.post("/api/auth/refresh", headers={"X-Forwarded-Proto": "https"})
+    assert bad_refresh.status_code == 401
+    clear_cookie = bad_refresh.headers.get("set-cookie", "").lower()
+    assert "refresh_token=" in clear_cookie
+    assert "max-age=0" in clear_cookie or "expires=" in clear_cookie

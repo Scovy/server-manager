@@ -188,6 +188,9 @@ export default function Dashboard() {
   }, [status, loadHistory]);
 
   const now = useNow(1_000);
+  // Quantize the chart window to 15 s boundaries so Recharts SVGs and series
+  // merges do not recompute every 1 s when no new bucket boundary was crossed.
+  const chartNow = Math.floor(now / 15_000) * 15_000;
 
   // Current traffic: only fresh live samples count — a reset, a stream
   // gap or a stale/disconnected WS yields '—', never an old DB rate.
@@ -196,8 +199,8 @@ export default function Dashboard() {
   const currentRx = liveOk ? lastLive?.recv_rate ?? null : null;
   const currentTx = liveOk ? lastLive?.sent_rate ?? null : null;
 
-  // Exact [now−1h, now] window; boundary rows filtered by real ts.
-  const window1h = useMemo(() => hourWindow(now), [now]);
+  // Exact [chartNow−1h, chartNow] window; boundary rows filtered by real ts.
+  const window1h = useMemo(() => hourWindow(chartNow), [chartNow]);
   const restWindow = useMemo(() => inWindow(dbHistory, window1h), [dbHistory, window1h]);
   const liveWindow = useMemo(() => inWindow(wsHistory, window1h), [wsHistory, window1h]);
   const mergedWindow = useMemo(() => mergeSeries(restWindow, liveWindow), [restWindow, liveWindow]);
@@ -229,7 +232,10 @@ export default function Dashboard() {
     [liveRates, restRates, window1h],
   );
 
-  const xDomain: [number, number] = [window1h.start, window1h.end];
+  const xDomain = useMemo<[number, number]>(
+    () => [window1h.start, window1h.end],
+    [window1h.start, window1h.end],
+  );
   const ticks = window1h.ticks;
 
   let badgeClass = 'badge-warning';
@@ -398,7 +404,7 @@ export default function Dashboard() {
           summary={summary}
           containers={current?.containers || []}
         />
-        <AlertConfigPanel />
+        <AlertConfigPanel initialExpanded={location.hash === '#alerts'} />
       </div>
     </div>
   );

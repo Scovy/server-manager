@@ -419,11 +419,10 @@ describe('Settings in Polish', () => {
 });
 
 describe('untranslated content under a Polish page', () => {
-  it('marks out-of-scope app routes lang="en" and leaves localized routes unmarked', () => {
+  it('leaves all localized app routes unmarked (no forced lang="en")', () => {
     window.localStorage.setItem('homelab.lang', 'pl');
     renderShell('/containers');
-    expect(document.querySelector('.content__inner')).toHaveAttribute('lang', 'en');
-    expect(screen.getByText('Out-of-scope page stays English')).toBeInTheDocument();
+    expect(document.querySelector('.content__inner')).not.toHaveAttribute('lang');
 
     cleanup();
     renderShell('/dashboard');

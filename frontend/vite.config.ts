@@ -9,11 +9,13 @@ import react from '@vitejs/plugin-react';
 const proxyTarget = process.env.HOMELAB_PROXY_TARGET ?? 'http://localhost:8000';
 const wsTarget = process.env.HOMELAB_WS_TARGET ?? 'ws://localhost:8000';
 const usePolling = process.env.HOMELAB_USE_POLLING === '1';
+const allowAllHosts = process.env.HOMELAB_ALLOWED_HOSTS === '1';
 
 export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
+    ...(allowAllHosts ? { allowedHosts: true } : {}),
     proxy: {
       // Proxy API requests to backend during development
       '/api': {

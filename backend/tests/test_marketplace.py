@@ -329,3 +329,14 @@ async def test_marketplace_installed_list_and_remove(
     list_after = await client.get("/api/marketplace/installed")
     assert list_after.status_code == 200
     assert list_after.json() == []
+
+
+def test_dozzle_template_mounts_docker_socket_and_emits_env_file():
+    from app.services.marketplace_service import _render_compose, list_templates
+
+    dozzle = next((t for t in list_templates() if t["id"] == "dozzle"), None)
+    assert dozzle is not None
+    rendered = _render_compose(dozzle, "dozzle", 8080, {}, [], "0" * 32)
+    assert "/var/run/docker.sock:/var/run/docker.sock:ro" in rendered
+    assert "env_file:" in rendered
+    assert ".env" in rendered

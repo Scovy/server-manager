@@ -1,76 +1,93 @@
-import { useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   createVolume,
-  fetchDisks,
   deleteNetwork,
   deleteVolume,
+  fetchDisks,
   fetchNetworks,
   fetchVolumes,
 } from '../api/dockerResourcesApi';
+import ConfirmDialog from '../components/ConfirmDialog';
+import { fill } from '../i18n/dictionary';
+import { useI18n } from '../i18n/LanguageProvider';
 import type { DockerDisk, DockerNetwork, DockerVolume } from '../types/dockerResources';
+import { formatBytes } from '../utils/format';
 import './DockerResources.css';
 
-function formatBytes(bytes: number): string {
-  if (bytes <= 0) return '-';
-
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let size = bytes;
-  let index = 0;
-  while (size >= 1024 && index < units.length - 1) {
-    size /= 1024;
-    index += 1;
-  }
-
-  const digits = size >= 100 ? 0 : size >= 10 ? 1 : 2;
-  return `${size.toFixed(digits)} ${units[index]}`;
-}
-
-function getVolumeOwner(volume: DockerVolume): string {
-  if (volume.used_by.length > 0) return volume.used_by.join(', ');
-  if (volume.app_hint) return volume.app_hint;
-  return /^[a-f0-9]{32,64}$/.test(volume.name) ? 'Anonymous (not attached)' : '-';
-}
+type PendingDelete =
+  | { kind: 'volume'; name: string }
+  | { kind: 'network'; id: string; name: string }
+  | null;
 
 export default function DockerResources() {
+  const { dict, locale } = useI18n();
   const [volumes, setVolumes] = useState<DockerVolume[]>([]);
   const [disks, setDisks] = useState<DockerDisk[]>([]);
   const [networks, setNetworks] = useState<DockerNetwork[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [deletingKey, setDeletingKey] = useState('');
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete>(null);
   const [newVolumeName, setNewVolumeName] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
-  async function loadResources() {
+  const loadResources = useCallback(async () => {
+    setLoading(true);
+    setError('');
     try {
-      const [volData, diskData, netData] = await Promise.all([
+      const [volRes, diskRes, netRes] = await Promise.allSettled([
         fetchVolumes(),
         fetchDisks(),
         fetchNetworks(),
       ]);
-      setVolumes(volData);
-      setDisks(diskData);
-      setNetworks(netData);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load docker resources');
+
+      const errors: string[] = [];
+      if (volRes.status === 'fulfilled') {
+        setVolumes(volRes.value);
+      } else {
+        errors.push(volRes.reason instanceof Error ? volRes.reason.message : 'Failed to load volumes');
+      }
+
+      if (diskRes.status === 'fulfilled') {
+        setDisks(diskRes.value);
+      } else {
+        errors.push(diskRes.reason instanceof Error ? diskRes.reason.message : 'Failed to load disks');
+      }
+
+      if (netRes.status === 'fulfilled') {
+        setNetworks(netRes.value);
+      } else {
+        errors.push(netRes.reason instanceof Error ? netRes.reason.message : 'Failed to load networks');
+      }
+
+      if (errors.length > 0) {
+        setError(Array.from(new Set(errors)).join(' · '));
+      }
+    } finally {
+      setLoading(false);
     }
-  }
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void loadResources();
-    }, 0);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
   }, []);
 
-  async function onCreateVolume() {
+  useEffect(() => {
+    void loadResources();
+  }, [loadResources]);
+
+  function getVolumeOwner(volume: DockerVolume): string {
+    if (volume.used_by.length > 0) return volume.used_by.join(', ');
+    if (volume.app_hint) return volume.app_hint;
+    return /^[a-f0-9]{32,64}$/.test(volume.name) ? dict.storageAnonymousVol : '—';
+  }
+
+  async function onCreateVolume(event: FormEvent) {
+    event.preventDefault();
     const candidate = newVolumeName.trim();
     if (!candidate) {
-      setError('Volume name is required.');
+      setError(dict.storageVolumeNameRequired);
       return;
     }
 
+    setCreating(true);
     setError('');
     setMessage('');
     try {
@@ -78,162 +95,180 @@ export default function DockerResources() {
         'com.homelab.managed': 'true',
         'com.homelab.scope': 'storage-panel',
       });
-      setMessage(`Volume ${candidate} created.`);
+      setMessage(fill(dict.storageVolumeCreated, { name: candidate }));
       setNewVolumeName('');
       await loadResources();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create volume');
+    } finally {
+      setCreating(false);
     }
   }
 
-  async function onDeleteVolume(name: string) {
-    if (!window.confirm(`Delete volume ${name}?`)) return;
+  async function handleConfirmDelete() {
+    if (!pendingDelete) return;
+    const target = pendingDelete;
+    const busyId = target.kind === 'volume' ? `vol:${target.name}` : `net:${target.id}`;
+    setDeletingKey(busyId);
     setError('');
     setMessage('');
     try {
-      await deleteVolume(name);
-      setMessage(`Volume ${name} removed.`);
+      if (target.kind === 'volume') {
+        await deleteVolume(target.name);
+        setMessage(fill(dict.storageVolumeRemoved, { name: target.name }));
+      } else {
+        await deleteNetwork(target.id);
+        setMessage(fill(dict.storageNetworkRemoved, { name: target.name }));
+      }
+      setPendingDelete(null);
       await loadResources();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete volume');
-    }
-  }
-
-  async function onDeleteNetwork(id: string, name: string) {
-    if (!window.confirm(`Delete network ${name}?`)) return;
-    setError('');
-    setMessage('');
-    try {
-      await deleteNetwork(id);
-      setMessage(`Network ${name} removed.`);
-      await loadResources();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete network');
+      setError(
+        err instanceof Error
+          ? err.message
+          : target.kind === 'volume'
+            ? 'Failed to delete volume'
+            : 'Failed to delete network',
+      );
+      setPendingDelete(null);
+    } finally {
+      setDeletingKey('');
     }
   }
 
   return (
     <div className="ops-page">
       <div className="ops-head">
-        <h1 className="ops-head__title">Storage Panel</h1>
-        <p className="ops-head__lede">Manage volumes, disks, and related resources</p>
+        <h1 className="ops-head__title">{dict.storageTitle}</h1>
+        <p className="ops-head__lede">{dict.storageSubtitle}</p>
       </div>
 
       <div className="ops-toolbar">
-        <button className="btn btn-secondary" onClick={() => void loadResources()}>
-          Refresh
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={() => void loadResources()}
+          disabled={loading}
+        >
+          {loading ? dict.commonRefreshing : dict.commonRefresh}
         </button>
       </div>
 
-      {error && (
+      {error ? (
         <div className="ops-note ops-note--error" role="alert">
           {error}
         </div>
-      )}
-      {message && (
+      ) : null}
+      {message ? (
         <div className="ops-note ops-note--ok" role="status">
           {message}
         </div>
-      )}
+      ) : null}
 
       <section className="ops-section">
         <div className="ops-section__head">
-          <h2 className="ops-section__title">Volumes</h2>
+          <h2 className="ops-section__title">{dict.storageVolumesTitle}</h2>
         </div>
         <div className="ops-section__body">
-          <div className="docker-resource-create">
+          <form className="docker-resource-create" onSubmit={(e) => void onCreateVolume(e)}>
             <input
               className="input"
               value={newVolumeName}
               onChange={(e) => setNewVolumeName(e.target.value)}
-              placeholder="Create volume (e.g. media_data)"
+              placeholder={dict.storageVolumeNamePlaceholder}
+              disabled={creating}
             />
-            <button className="btn btn-primary" onClick={() => void onCreateVolume()}>
-              Create Volume
+            <button type="submit" className="btn btn-primary" disabled={creating || !newVolumeName.trim()}>
+              {creating ? dict.storageCreatingVolume : dict.storageCreateVolume}
             </button>
-          </div>
-          <div className="ops-scroll" role="region" aria-label="Volumes table" tabIndex={0}>
+          </form>
+          <div className="ops-scroll" role="region" aria-label={dict.storageVolumesTableAria} tabIndex={0}>
             <table className="ops-table docker-resource-table">
               <thead>
                 <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">Used by App</th>
-                  <th scope="col">Driver</th>
-                  <th scope="col">References</th>
-                  <th scope="col">Size</th>
-                  <th scope="col">Mountpoint</th>
-                  <th scope="col">Actions</th>
+                  <th scope="col">{dict.storageColName}</th>
+                  <th scope="col">{dict.storageColUsedBy}</th>
+                  <th scope="col">{dict.storageColDriver}</th>
+                  <th scope="col">{dict.storageColRefs}</th>
+                  <th scope="col">{dict.storageColSize}</th>
+                  <th scope="col">{dict.storageColMountpoint}</th>
+                  <th scope="col">{dict.storageColActions}</th>
                 </tr>
               </thead>
               <tbody>
-                {volumes.map((volume) => (
-                  <tr key={volume.name}>
-                    <td>
-                      <span
-                        className="docker-resource-table__truncate docker-resource-table__truncate--name"
-                        title={volume.name}
-                      >
-                        {volume.name}
-                      </span>
-                    </td>
-                    <td>
-                      <span
-                        className="docker-resource-table__truncate docker-resource-table__truncate--owner"
-                        title={getVolumeOwner(volume)}
-                      >
-                        {getVolumeOwner(volume)}
-                      </span>
-                    </td>
-                    <td>{volume.driver}</td>
-                    <td>{volume.ref_count}</td>
-                    <td>{formatBytes(volume.size_bytes)}</td>
-                    <td>
-                      {volume.mountpoint ? (
+                {volumes.map((volume) => {
+                  const busy = deletingKey === `vol:${volume.name}`;
+                  return (
+                    <tr key={volume.name}>
+                      <td>
                         <span
-                          className="docker-resource-table__truncate docker-resource-table__truncate--mountpoint"
-                          title={volume.mountpoint}
+                          className="docker-resource-table__truncate docker-resource-table__truncate--name"
+                          title={volume.name}
                         >
-                          {volume.mountpoint}
+                          {volume.name}
                         </span>
-                      ) : (
-                        '-'
-                      )}
-                    </td>
-                    <td>
-                      <button
-                        className="btn btn-danger"
-                        onClick={() => void onDeleteVolume(volume.name)}
-                        disabled={volume.in_use}
-                        title={volume.in_use ? 'Volume is in use' : 'Delete volume'}
-                      >
-                        {volume.in_use ? 'In Use' : 'Delete'}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td>
+                        <span
+                          className="docker-resource-table__truncate docker-resource-table__truncate--owner"
+                          title={getVolumeOwner(volume)}
+                        >
+                          {getVolumeOwner(volume)}
+                        </span>
+                      </td>
+                      <td>{volume.driver}</td>
+                      <td>{volume.ref_count}</td>
+                      <td>{formatBytes(volume.size_bytes, locale)}</td>
+                      <td>
+                        {volume.mountpoint ? (
+                          <span
+                            className="docker-resource-table__truncate docker-resource-table__truncate--mountpoint"
+                            title={volume.mountpoint}
+                          >
+                            {volume.mountpoint}
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className={`btn ${volume.in_use ? 'btn-secondary' : 'btn-danger'}`}
+                          onClick={() => setPendingDelete({ kind: 'volume', name: volume.name })}
+                          disabled={volume.in_use || busy}
+                          title={volume.in_use ? dict.storageInUse : dict.commonDelete}
+                        >
+                          {volume.in_use ? dict.storageInUse : dict.commonDelete}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
-          {volumes.length === 0 && <p className="ops-empty">No volumes found.</p>}
+          {loading && volumes.length === 0 ? <p className="ops-empty">{dict.storageLoadingVolumes}</p> : null}
+          {!loading && volumes.length === 0 ? <p className="ops-empty">{dict.storageNoVolumes}</p> : null}
         </div>
       </section>
 
       <section className="ops-section">
         <div className="ops-section__head">
-          <h2 className="ops-section__title">Disks</h2>
+          <h2 className="ops-section__title">{dict.storageDisksTitle}</h2>
         </div>
         <div className="ops-section__body">
-          <div className="ops-scroll" role="region" aria-label="Disks table" tabIndex={0}>
+          <div className="ops-scroll" role="region" aria-label={dict.storageDisksTableAria} tabIndex={0}>
             <table className="ops-table docker-resource-table">
               <thead>
                 <tr>
-                  <th scope="col">Mountpoint</th>
-                  <th scope="col">Device</th>
-                  <th scope="col">Filesystem</th>
-                  <th scope="col">Used</th>
-                  <th scope="col">Total</th>
-                  <th scope="col">Free</th>
-                  <th scope="col">Usage</th>
+                  <th scope="col">{dict.storageColMountpoint}</th>
+                  <th scope="col">{dict.storageColDevice}</th>
+                  <th scope="col">{dict.storageColFs}</th>
+                  <th scope="col">{dict.storageColUsed}</th>
+                  <th scope="col">{dict.storageColTotal}</th>
+                  <th scope="col">{dict.storageColFree}</th>
+                  <th scope="col">{dict.storageColUsage}</th>
                 </tr>
               </thead>
               <tbody>
@@ -256,68 +291,101 @@ export default function DockerResources() {
                           {disk.device}
                         </span>
                       ) : (
-                        '-'
+                        '—'
                       )}
                     </td>
-                    <td>{disk.fstype || '-'}</td>
-                    <td>{formatBytes(disk.used_bytes)}</td>
-                    <td>{formatBytes(disk.total_bytes)}</td>
-                    <td>{formatBytes(disk.free_bytes)}</td>
+                    <td>{disk.fstype || '—'}</td>
+                    <td>{formatBytes(disk.used_bytes, locale)}</td>
+                    <td>{formatBytes(disk.total_bytes, locale)}</td>
+                    <td>{formatBytes(disk.free_bytes, locale)}</td>
                     <td>{disk.percent.toFixed(1)}%</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          {disks.length === 0 && <p className="ops-empty">No disk partitions found.</p>}
+          {loading && disks.length === 0 ? <p className="ops-empty">{dict.storageLoadingDisks}</p> : null}
+          {!loading && disks.length === 0 ? <p className="ops-empty">{dict.storageNoDisks}</p> : null}
         </div>
       </section>
 
       <section className="ops-section">
         <div className="ops-section__head">
-          <h2 className="ops-section__title">Networks</h2>
+          <h2 className="ops-section__title">{dict.storageNetworksTitle}</h2>
         </div>
         <div className="ops-section__body">
-          <div className="ops-scroll" role="region" aria-label="Networks table" tabIndex={0}>
+          <div className="ops-scroll" role="region" aria-label={dict.storageNetworksTableAria} tabIndex={0}>
             <table className="ops-table docker-resource-table">
               <thead>
                 <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">Driver</th>
-                  <th scope="col">Containers</th>
-                  <th scope="col">Actions</th>
+                  <th scope="col">{dict.storageColName}</th>
+                  <th scope="col">{dict.storageColDriver}</th>
+                  <th scope="col">{dict.storageColContainers}</th>
+                  <th scope="col">{dict.storageColActions}</th>
                 </tr>
               </thead>
               <tbody>
-                {networks.map((network) => (
-                  <tr key={network.id}>
-                    <td>{network.name}</td>
-                    <td>{network.driver}</td>
-                    <td>{network.containers}</td>
-                    <td>
-                      <button
-                        className="btn btn-danger"
-                        onClick={() => void onDeleteNetwork(network.id, network.name)}
-                        disabled={network.protected || network.containers > 0}
-                        title={
-                          network.protected
-                            ? 'Protected Docker network'
+                {networks.map((network) => {
+                  const locked = network.protected || network.containers > 0;
+                  const busy = deletingKey === `net:${network.id}`;
+                  return (
+                    <tr key={network.id}>
+                      <td>{network.name}</td>
+                      <td>{network.driver}</td>
+                      <td>{network.containers}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className={`btn ${locked ? 'btn-secondary' : 'btn-danger'}`}
+                          onClick={() =>
+                            setPendingDelete({ kind: 'network', id: network.id, name: network.name })
+                          }
+                          disabled={locked || busy}
+                          title={
+                            network.protected
+                              ? dict.storageProtected
+                              : network.containers > 0
+                                ? dict.storageInUse
+                                : dict.commonDelete
+                          }
+                        >
+                          {network.protected
+                            ? dict.storageProtected
                             : network.containers > 0
-                              ? 'Network has attached containers'
-                              : 'Delete network'
-                        }
-                      >
-                        {network.protected ? 'Protected' : network.containers > 0 ? 'In Use' : 'Delete'}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                              ? dict.storageInUse
+                              : dict.commonDelete}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
-          {networks.length === 0 && <p className="ops-empty">No networks found.</p>}
+          {loading && networks.length === 0 ? <p className="ops-empty">{dict.storageLoadingNetworks}</p> : null}
+          {!loading && networks.length === 0 ? <p className="ops-empty">{dict.storageNoNetworks}</p> : null}
         </div>
       </section>
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={
+          pendingDelete?.kind === 'volume'
+            ? fill(dict.storageDeleteVolTitle, { name: pendingDelete.name })
+            : pendingDelete
+              ? fill(dict.storageDeleteNetTitle, { name: pendingDelete.name })
+              : ''
+        }
+        description={
+          pendingDelete?.kind === 'volume' ? dict.storageDeleteVolDesc : dict.storageDeleteNetDesc
+        }
+        confirmLabel={dict.commonDelete}
+        cancelLabel={dict.commonCancel}
+        danger
+        busy={deletingKey !== ''}
+        onConfirm={() => void handleConfirmDelete()}
+        onCancel={() => setPendingDelete(null)}
+      />
     </div>
   );
 }

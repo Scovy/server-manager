@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { setupTwoFactor, verifyTwoFactor } from '../api/authApi';
 import { useAuth } from '../auth/AuthContext';
+import { fill } from '../i18n/dictionary';
+import { useI18n } from '../i18n/LanguageProvider';
 import './Security.css';
 
 function formatSecret(secret: string): string {
@@ -10,6 +12,7 @@ function formatSecret(secret: string): string {
 
 export default function Security() {
   const { user, establishSession, reloadSession } = useAuth();
+  const { dict } = useI18n();
   const [setupSecret, setSetupSecret] = useState('');
   const [otpauthUri, setOtpauthUri] = useState('');
   const [qrCodeSrc, setQrCodeSrc] = useState('');
@@ -67,12 +70,21 @@ export default function Security() {
       setSetupSecret(payload.secret);
       setOtpauthUri(payload.otpauth_uri);
       setCode('');
-      setMessage('Secret generated. Add it to your authenticator app, then enter the 6-digit code.');
+      setMessage(dict.securitySetupReadyNotice);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to start 2FA setup.');
     } finally {
       setLoadingSetup(false);
     }
+  }
+
+  function handleCancelSetup() {
+    setSetupSecret('');
+    setOtpauthUri('');
+    setQrCodeSrc('');
+    setCode('');
+    setMessage('');
+    setError('');
   }
 
   async function handleCopy(value: string, label: string) {
@@ -82,13 +94,16 @@ export default function Security() {
         throw new Error('Clipboard access is not available in this browser.');
       }
       await navigator.clipboard.writeText(value);
-      setMessage(`${label} copied to clipboard.`);
+      setMessage(fill(dict.securityCopiedNotice, { label }));
     } catch (err) {
       setError(err instanceof Error ? err.message : `Failed to copy ${label.toLowerCase()}.`);
     }
   }
 
-  async function handleVerify() {
+  async function handleVerify(event: FormEvent) {
+    event.preventDefault();
+    if (!code.trim() || (!twoFactorEnabled && !setupSecret)) return;
+
     setLoadingVerify(true);
     setError('');
     setMessage('');
@@ -110,12 +125,12 @@ export default function Security() {
 
       setCode('');
       if (payload.status === 'enabled') {
-        setMessage('Two-factor authentication is now enabled for your account.');
+        setMessage(dict.securityEnabledNotice);
         setSetupSecret('');
         setOtpauthUri('');
         setQrCodeSrc('');
       } else {
-        setMessage('Code accepted. Your authenticator is working.');
+        setMessage(dict.securityVerifiedNotice);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to verify two-factor code.');
@@ -128,98 +143,98 @@ export default function Security() {
     <div className="security-page animate-fade-in">
       <div className="security-page__header">
         <div>
-          <h1 className="security-page__title">Security</h1>
-          <p className="security-page__subtitle">
-            Manage two-factor authentication for your dashboard account.
-          </p>
+          <h1 className="security-page__title">{dict.securityTitle}</h1>
+          <p className="security-page__subtitle">{dict.securitySubtitle}</p>
         </div>
         <span className={`badge ${twoFactorEnabled ? 'badge-success' : 'badge-warning'}`}>
-          {twoFactorEnabled ? '2FA enabled' : '2FA disabled'}
+          {twoFactorEnabled ? dict.securityStatusEnabled : dict.securityStatusDisabled}
         </span>
       </div>
 
       <section className="security-card card">
         <div className="security-card__header">
           <div>
-            <h2>Authenticator App</h2>
-            <p>
-              This project already supports TOTP. Until now, the only way to enable it was by
-              calling the backend endpoints directly.
-            </p>
+            <h2>{dict.security2faTitle}</h2>
+            <p>{twoFactorEnabled ? dict.securityEnabledDesc : dict.securityDisabledDesc}</p>
           </div>
           {!twoFactorEnabled ? (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => void handleStartSetup()}
-              disabled={loadingSetup}
-            >
-              {loadingSetup ? 'Generating...' : setupSecret ? 'Regenerate Secret' : 'Generate Secret'}
-            </button>
+            <div className="security-setup__actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void handleStartSetup()}
+                disabled={loadingSetup}
+              >
+                {loadingSetup
+                  ? dict.securityGenerating
+                  : setupSecret
+                    ? dict.securityRegenerateSecret
+                    : dict.securityGenerateSecret}
+              </button>
+              {setupSecret ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleCancelSetup}
+                  disabled={loadingSetup || loadingVerify}
+                >
+                  {dict.commonCancel}
+                </button>
+              ) : null}
+            </div>
           ) : null}
         </div>
 
         {error ? (
           <div className="notice notice--error" role="alert">
-            <span className="notice__stamp notice__stamp--error">Error</span>
+            <span className="notice__stamp notice__stamp--error">{dict.setupErrorStamp}</span>
             {error}
           </div>
         ) : null}
 
         {message && !error ? (
           <div className="notice notice--success" role="status">
-            <span className="notice__stamp notice__stamp--success">Success</span>
+            <span className="notice__stamp notice__stamp--success">{dict.setupSuccessStamp}</span>
             {message}
           </div>
         ) : null}
 
         <div className="security-card__grid">
           <div className="security-panel">
-            <h3>Status</h3>
-            <p>
-              {twoFactorEnabled
-                ? 'Your account will require a TOTP code after the username and password step.'
-                : 'Generate a setup secret, add it to your authenticator app, then confirm with a one-time code.'}
-            </p>
+            <h3>{dict.securityStatusTitle}</h3>
+            <p>{twoFactorEnabled ? dict.securityEnabledDesc : dict.securityDisabledDesc}</p>
             <ul className="security-steps">
-              <li>Supported apps include Google Authenticator, 1Password, Authy, and similar TOTP apps.</li>
-              <li>The shared secret stays pending until you confirm it with a valid 6-digit code.</li>
-              <li>There is not yet a disable or backup-code flow in this project.</li>
+              <li>{dict.securityStepApps}</li>
+              <li>{dict.securityStepPending}</li>
             </ul>
           </div>
 
           <div className="security-panel">
-            <h3>{twoFactorEnabled ? 'Verify a Code' : 'Complete Setup'}</h3>
+            <h3>{twoFactorEnabled ? dict.securityVerifyTitle : dict.securityCompleteSetupTitle}</h3>
             {!twoFactorEnabled && !setupSecret ? (
-              <p className="security-panel__empty">
-                Generate a secret to begin. You can enter it manually in your authenticator app or
-                use the `otpauth://` link on supported devices.
-              </p>
+              <p className="security-panel__empty">{dict.securityEmptyPrompt}</p>
             ) : null}
 
             {!twoFactorEnabled && setupSecret ? (
               <div className="security-setup">
                 <div className="security-setup__block">
-                  <span className="label">Scan with Your Authenticator</span>
+                  <span className="label">{dict.securityScanLead}</span>
                   <div className="security-qr">
                     {qrCodeSrc ? (
                       <img
                         className="security-qr__image"
                         src={qrCodeSrc}
-                        alt="QR code for pairing your authenticator app"
+                        alt={dict.securityQrAlt}
                       />
                     ) : (
-                      <div className="security-qr__fallback">
-                        QR preview unavailable. You can still pair using the secret or setup link
-                        below.
-                      </div>
+                      <div className="security-qr__fallback">{dict.securityQrFallback}</div>
                     )}
                   </div>
                 </div>
 
                 <div className="security-setup__block">
                   <label className="label" htmlFor="security-secret">
-                    TOTP Secret
+                    {dict.securitySecretLabel}
                   </label>
                   <div className="security-setup__value" id="security-secret">
                     {formatSecret(setupSecret)}
@@ -228,22 +243,22 @@ export default function Security() {
                     <button
                       type="button"
                       className="btn btn-secondary"
-                      onClick={() => void handleCopy(setupSecret, 'Secret')}
+                      onClick={() => void handleCopy(setupSecret, dict.securitySecretLabel)}
                     >
-                      Copy Secret
+                      {dict.securityCopySecret}
                     </button>
                     <button
                       type="button"
                       className="btn btn-secondary"
-                      onClick={() => void handleCopy(otpauthUri, 'Setup link')}
+                      onClick={() => void handleCopy(otpauthUri, dict.securityUriLabel)}
                     >
-                      Copy Setup Link
+                      {dict.securityCopyUri}
                     </button>
                   </div>
                 </div>
 
                 <div className="security-setup__block">
-                  <span className="label">Setup Link</span>
+                  <span className="label">{dict.securityUriLabel}</span>
                   <a className="security-setup__link" href={otpauthUri}>
                     {otpauthUri}
                   </a>
@@ -251,10 +266,10 @@ export default function Security() {
               </div>
             ) : null}
 
-            <div className="security-form">
+            <form className="security-form" onSubmit={(e) => void handleVerify(e)}>
               <div className="security-form__field">
                 <label className="label" htmlFor="security-code">
-                  Authenticator Code
+                  {dict.securityVerifyLabel}
                 </label>
                 <input
                   id="security-code"
@@ -270,20 +285,17 @@ export default function Security() {
               </div>
 
               <button
-                type="button"
+                type="submit"
                 className="btn btn-primary"
-                onClick={() => void handleVerify()}
                 disabled={loadingVerify || (!twoFactorEnabled && !setupSecret) || !code.trim()}
               >
                 {loadingVerify
-                  ? twoFactorEnabled
-                    ? 'Checking...'
-                    : 'Enabling...'
+                  ? dict.securityVerifying
                   : twoFactorEnabled
-                    ? 'Verify Code'
-                    : 'Enable 2FA'}
+                    ? dict.securityVerifyCodeBtn
+                    : dict.securityEnableBtn}
               </button>
-            </div>
+            </form>
           </div>
         </div>
       </section>

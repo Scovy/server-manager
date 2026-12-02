@@ -152,3 +152,27 @@ async def test_setup_initialize_writes_env_and_persists_state(
         assert response.status_code == 409
     assert (tmp_path / ".env").read_text(encoding="utf-8") == root_env
     assert (tmp_path / "caddy" / "generated_site.caddy").read_text(encoding="utf-8") == site_caddy
+
+
+def test_render_caddy_globals_supports_optional_dns_providers(monkeypatch):
+    from app.services.setup_service import _render_caddy_globals
+
+    monkeypatch.delenv("CADDY_ACME_DNS_PROVIDER", raising=False)
+    default_cfg = _render_caddy_globals(
+        "admin@example.com", "https://acme-v02.api.letsencrypt.org/directory"
+    )
+    assert "acme_dns" not in default_cfg
+
+    monkeypatch.setenv("CADDY_ACME_DNS_PROVIDER", "porkbun")
+    porkbun_cfg = _render_caddy_globals(
+        "admin@example.com", "https://acme-v02.api.letsencrypt.org/directory"
+    )
+    assert "acme_dns porkbun {" in porkbun_cfg
+    assert "api_key {env.PORKBUN_API_KEY}" in porkbun_cfg
+    assert "api_secret_key {env.PORKBUN_API_SECRET_KEY}" in porkbun_cfg
+
+    monkeypatch.setenv("CADDY_ACME_DNS_PROVIDER", "cloudflare")
+    cf_cfg = _render_caddy_globals(
+        "admin@example.com", "https://acme-v02.api.letsencrypt.org/directory"
+    )
+    assert "acme_dns cloudflare {env.CLOUDFLARE_API_TOKEN}" in cf_cfg

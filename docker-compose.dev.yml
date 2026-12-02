@@ -1,23 +1,109 @@
-# Homelab Dashboard — Development Stack
-# Run with: docker compose -f docker-compose.dev.yml up
+# Homelab Dashboard — Full Development Stack (Linux / Proxmox VM / VPS)
+# Mirrors production routing (Caddy 80/443 -> backend:8000 & frontend:3000)
+# while keeping live reload for both backend (uvicorn --reload) and frontend (Vite HMR).
+#
+# Run with: docker compose -f docker-compose.dev.yml up -d --build
 
 services:
-  # Backend running with auto-reload
   backend:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: homelab_backend_dev
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    container_name: homelab_backend
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        export PYTHONPATH=/app
+        mkdir -p /app/data/apps /app/data/backups
+        alembic upgrade head
+        exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir /app/app --proxy-headers --forwarded-allow-ips='*'
     env_file:
       - ./backend/.env
+    environment:
+      HOMELAB_DATA_MOUNT: /app/data
+      SETUP_CONFIG_ROOT: /workspace
+      CADDY_CONTAINER_NAME: homelab_caddy
+      CADDY_ACME_DNS_PROVIDER: ${CADDY_ACME_DNS_PROVIDER:-}
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
     volumes:
-      # Mount source code for hot reload
-      - ./backend:/app
+      - ./backend/app:/app/app
+      - ./:/workspace
+      - dev_backend_data:/app/data
       - /var/run/docker.sock:/var/run/docker.sock:ro
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/api/health', timeout=5).status == 200 else 1)\"",
+        ]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 30s
 
-  # We don't run frontend in Docker for dev,
-  # instead run it natively with `cd frontend && npm run dev`
-  # for faster HMR and better DX.
+  frontend:
+    image: node:20-slim
+    container_name: homelab_frontend
+    restart: unless-stopped
+    working_dir: /app
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        if [ ! -x node_modules/.bin/vite ] || ! cmp -s package-lock.json node_modules/.dev-package-lock; then
+          npm ci --no-audit --no-fund
+          cp package-lock.json node_modules/.dev-package-lock
+        fi
+        exec node_modules/.bin/vite --host 0.0.0.0 --port 3000 --strictPort
+    environment:
+      HOMELAB_PROXY_TARGET: http://backend:8000
+      HOMELAB_WS_TARGET: ws://backend:8000
+      HOMELAB_ALLOWED_HOSTS: "1"
+    volumes:
+      - ./frontend:/app
+      - dev_frontend_node_modules:/app/node_modules
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  caddy:
+    build:
+      context: ./caddy
+      dockerfile: Dockerfile
+    container_name: homelab_caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      PORKBUN_API_KEY: ${PORKBUN_API_KEY:-}
+      PORKBUN_API_SECRET_KEY: ${PORKBUN_API_SECRET_KEY:-}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./caddy:/etc/caddy
+      - dev_caddy_data:/data
+      - dev_caddy_config:/config
+    depends_on:
+      - backend
+      - frontend
+
+volumes:
+  dev_backend_data:
+  dev_frontend_node_modules:
+  dev_caddy_data:
+  dev_caddy_config:

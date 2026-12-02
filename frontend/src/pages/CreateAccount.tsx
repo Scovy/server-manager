@@ -2,21 +2,17 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createInitialAdmin } from '../api/authApi';
 import { useAuth } from '../auth/AuthContext';
+import { useI18n } from '../i18n/LanguageProvider';
 import AuthLayout from '../layouts/AuthLayout';
 
 interface CreateAccountProps {
   onCreated: () => Promise<void>;
 }
 
-/**
- * CreateAccount — first-run administrator creation.
- *
- * Rendered on the shared municipal AuthLayout with onboarding context in the
- * identity panel. Validation and API behavior are unchanged.
- */
 export default function CreateAccount({ onCreated }: CreateAccountProps) {
   const navigate = useNavigate();
   const { establishSession } = useAuth();
+  const { dict } = useI18n();
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -28,15 +24,15 @@ export default function CreateAccount({ onCreated }: CreateAccountProps) {
     setError('');
 
     if (!username.trim()) {
-      setError('Username is required.');
+      setError(`${dict.authUsername} is required.`);
       return;
     }
     if (password.length < 8) {
-      setError('Password must be at least 8 characters long.');
+      setError(dict.authPasswordMinError);
       return;
     }
     if (password !== confirmPassword) {
-      setError('Passwords do not match.');
+      setError(dict.authPasswordMismatch);
       return;
     }
 
@@ -46,8 +42,8 @@ export default function CreateAccount({ onCreated }: CreateAccountProps) {
         username: username.trim(),
         password,
       });
-      establishSession(response);
       await onCreated();
+      establishSession(response);
       navigate('/dashboard', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create the initial admin account.');
@@ -58,28 +54,22 @@ export default function CreateAccount({ onCreated }: CreateAccountProps) {
 
   return (
     <AuthLayout
-      title="Create Admin Account"
-      subtitle="Setup is complete. Create the first administrator account to finish onboarding."
-      lead="You are creating the first administrator account for this deployment."
-      points={[
-        'The first account holds full administrative rights',
-        'Once created, the dashboard is ready for sign-in',
-        'Two-factor authentication can be enabled from the Security page',
-      ]}
+      title={dict.authCreateTitle}
+      subtitle={dict.authCreateLead}
+      lead={dict.authCreateLead}
       panelMeta="Version 0.1.0 · First-run"
-      formMeta={<span className="badge badge-info">First-run onboarding</span>}
     >
       <form className="auth-form" onSubmit={handleSubmit}>
         {error ? (
           <div className="notice notice--error" role="alert">
-            <span className="notice__stamp notice__stamp--error">Error</span>
+            <span className="notice__stamp notice__stamp--error">{dict.setupErrorStamp}</span>
             {error}
           </div>
         ) : null}
 
         <div className="auth-field">
           <label className="label" htmlFor="create-account-username">
-            Username
+            {dict.authUsername}
           </label>
           <input
             id="create-account-username"
@@ -95,7 +85,7 @@ export default function CreateAccount({ onCreated }: CreateAccountProps) {
 
         <div className="auth-field">
           <label className="label" htmlFor="create-account-password">
-            Password
+            {dict.authPassword}
           </label>
           <input
             id="create-account-password"
@@ -103,7 +93,7 @@ export default function CreateAccount({ onCreated }: CreateAccountProps) {
             type="password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
-            placeholder="Use a strong password"
+            placeholder="••••••••"
             autoComplete="new-password"
             required
           />
@@ -111,7 +101,7 @@ export default function CreateAccount({ onCreated }: CreateAccountProps) {
 
         <div className="auth-field">
           <label className="label" htmlFor="create-account-confirm-password">
-            Confirm Password
+            {dict.authConfirmPassword}
           </label>
           <input
             id="create-account-confirm-password"
@@ -119,14 +109,14 @@ export default function CreateAccount({ onCreated }: CreateAccountProps) {
             type="password"
             value={confirmPassword}
             onChange={(event) => setConfirmPassword(event.target.value)}
-            placeholder="Repeat the password"
+            placeholder="••••••••"
             autoComplete="new-password"
             required
           />
         </div>
 
         <button type="submit" className="btn btn-primary auth-submit" disabled={loading}>
-          {loading ? 'Creating account...' : 'Create Admin Account'}
+          {loading ? dict.authCreatingAccount : dict.authCreateBtn}
         </button>
       </form>
     </AuthLayout>

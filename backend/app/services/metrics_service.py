@@ -9,6 +9,7 @@ All Docker operations are wrapped in try/except so the service degrades
 gracefully when Docker Engine is unavailable.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import functools
 import logging
 from datetime import datetime, timezone
@@ -267,38 +268,42 @@ class MetricsService:
 
                 # Health lives only in inspect — reload the same active set a
                 # non-sparse listing would have inspected; stopped are skipped.
-                unhealthy = 0
-                summary_reliable = True
-                for container in active:
+                # Query active containers concurrently (bounded) so N running
+                # containers don't block serially for N seconds.
+                def _inspect_and_stat(
+                    container: Any,
+                ) -> tuple[bool, bool, ContainerStat | None]:
+                    is_unhealthy = False
+                    reliable = True
                     try:
                         container.reload()
                         state = container.attrs.get("State")
                         if isinstance(state, dict):
                             health = state.get("Health") or {}
                             if health.get("Status") == "unhealthy":
-                                unhealthy += 1
+                                is_unhealthy = True
                         else:
-                            summary_reliable = False
+                            reliable = False
                     except Exception as e:
                         # No inspect → health unknown for this container; the
                         # summary is dropped entirely rather than guessed.
-                        summary_reliable = False
+                        reliable = False
                         logger.debug("Error inspecting container %s: %s", container.short_id, e)
+
+                    stat_entry: ContainerStat | None = None
                     try:
                         stats = container.stats(stream=False)
                         cpu_pct = _calc_container_cpu(stats)
                         mem_stats = stats.get("memory_stats", {})
                         mem_usage = mem_stats.get("usage", 0)
                         mem_limit = mem_stats.get("limit", 0)
-                        containers.append(
-                            ContainerStat(
-                                id=container.short_id,
-                                name=_listed_name(container.attrs),
-                                status=_listed_state(container.attrs),
-                                cpu_percent=cpu_pct,
-                                mem_usage_mb=round(mem_usage / (1024 * 1024), 2),
-                                mem_limit_mb=round(mem_limit / (1024 * 1024), 2),
-                            )
+                        stat_entry = ContainerStat(
+                            id=container.short_id,
+                            name=_listed_name(container.attrs),
+                            status=_listed_state(container.attrs),
+                            cpu_percent=cpu_pct,
+                            mem_usage_mb=round(mem_usage / (1024 * 1024), 2),
+                            mem_limit_mb=round(mem_limit / (1024 * 1024), 2),
                         )
                     except Exception as e:
                         logger.debug(
@@ -306,6 +311,22 @@ class MetricsService:
                             container.short_id,
                             e,
                         )
+                    return is_unhealthy, reliable, stat_entry
+
+                unhealthy = 0
+                summary_reliable = True
+                if active:
+                    max_workers = min(4, len(active))
+                    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                        results = list(pool.map(_inspect_and_stat, active))
+                    for is_unhealthy, reliable, stat_entry in results:
+                        if is_unhealthy:
+                            unhealthy += 1
+                        if not reliable:
+                            summary_reliable = False
+                        if stat_entry is not None:
+                            containers.append(stat_entry)
+
                 if summary_reliable:
                     summary = ContainerSummary(
                         running=running,

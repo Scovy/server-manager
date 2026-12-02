@@ -4,7 +4,7 @@ from fastapi import Depends, HTTPException, WebSocket, WebSocketException, statu
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import get_db
+from app.database import async_session, get_db
 from app.models.user import User
 from app.services.auth_service import (
     AuthError,
@@ -47,18 +47,31 @@ async def _get_access_user(token: str, db: AsyncSession) -> User:
     return user
 
 
-async def require_websocket_admin(websocket: WebSocket, db: AsyncSession = Depends(get_db)) -> None:
+async def require_websocket_admin(websocket: WebSocket) -> None:
     """Validate the browser's offered credentials before accepting the upgrade."""
     protocols = websocket.scope.get("subprotocols", [])
     if len(protocols) != 2 or protocols[0] != WS_PROTOCOL:
         raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION)
+
+    # Open a short-lived DB session directly instead of Depends(get_db) so
+    # long-lived WebSocket connections never pin an AsyncSession open for hours.
+    # Respect FastAPI dependency_overrides[get_db] when running under tests.
+    db_override = websocket.app.dependency_overrides.get(get_db)
     try:
-        user = await _get_access_user(protocols[1], db)
-        await require_admin_user(user)
+        if db_override is not None:
+            gen = db_override()
+            try:
+                db = await gen.__anext__()
+                user = await _get_access_user(protocols[1], db)
+                await require_admin_user(user)
+            finally:
+                await gen.aclose()
+        else:
+            async with async_session() as db:
+                user = await _get_access_user(protocols[1], db)
+                await require_admin_user(user)
     except HTTPException as exc:
         raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION) from exc
-    # A terminal may stay open for hours. Release the authentication read transaction.
-    await db.commit()
 
 
 async def require_admin_user(user: User = Depends(require_current_user)) -> User:

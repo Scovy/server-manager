@@ -297,8 +297,12 @@ describe('selection', () => {
     const detail = await screen.findByTestId('containers-detail');
     expect(await screen.findByText('Loading container details…')).toBeInTheDocument();
 
-    // Switch to b2 while a1's payload is still pending.
+    // Switch to b2 while a1's payload is still pending, then open Terminal tab.
     fireEvent.click(screen.getByRole('button', { name: /redis/ }));
+    await waitFor(() => {
+      within(detail).getByText('redis');
+    });
+    fireEvent.click(screen.getByRole('tab', { name: 'Terminal' }));
     expect(await screen.findByTestId('exec-terminal-mock')).toHaveTextContent('b2');
 
     // a1's response lands after the switch: it must not leak into the panel.
@@ -324,17 +328,35 @@ describe('selection', () => {
         }),
     );
     render(<Containers />);
-    // Wait until the auto-selected container's detail panel is interactive.
-    await screen.findByRole('button', { name: 'Start' });
+    // Wait until the auto-selected running container's detail panel is interactive.
+    await screen.findByRole('button', { name: 'Restart' });
 
-    // Start on the auto-selected first container, then switch mid-flight.
-    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    // Restart on the auto-selected first container, then switch mid-flight.
+    fireEvent.click(screen.getByRole('button', { name: 'Restart' }));
     fireEvent.click(screen.getByRole('button', { name: /redis/ }));
 
     resolveAction();
     await waitFor(() => expect(fetchContainers).toHaveBeenCalledTimes(2)); // post-action refresh ran
     expect(screen.queryByText(/executed successfully/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Action start/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Action restart/i)).not.toBeInTheDocument();
+  });
+
+  it('gates lifecycle actions and terminal mounting on stopped containers', async () => {
+    const stoppedItem: ContainerItem = { ...makeItem('s1', 'worker'), status: 'exited' };
+    const stoppedDetail: ContainerDetail = { ...makeDetail('s1', 'worker'), status: 'exited' };
+    vi.mocked(fetchContainers).mockResolvedValue([stoppedItem]);
+    vi.mocked(fetchContainer).mockResolvedValue(stoppedDetail);
+
+    render(<Containers />);
+
+    const startBtn = await screen.findByRole('button', { name: 'Start' });
+    expect(startBtn).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Kill' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Terminal' }));
+    expect(screen.getByText(/must be running/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('exec-terminal-mock')).not.toBeInTheDocument();
   });
 });
 
@@ -379,6 +401,8 @@ describe('.env availability', () => {
     // A guaranteed 404 (shared precondition) — the env request never fires.
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(fetchEnvText).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Compose & .env' }));
     expect(
       within(detail).getByText(
         'No .env file to edit: this container is not part of a Compose project on the server.',
@@ -400,6 +424,8 @@ describe('.env availability', () => {
     render(<Containers />);
 
     const detail = await screen.findByTestId('containers-detail');
+    await screen.findByRole('tab', { name: 'Compose & .env' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Compose & .env' }));
     await waitFor(() =>
       expect(
         within(detail).getByText('No .env file for this Compose project on the server.'),
@@ -414,6 +440,8 @@ describe('compose editor', () => {
     vi.mocked(fetchContainers).mockResolvedValue([makeItem('a1', 'nginx')]);
     render(<Containers />);
 
+    await screen.findByRole('tab', { name: 'Compose & .env' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Compose & .env' }));
     expect(await screen.findByTestId('compose-editor')).toHaveAttribute('data-max-height', '22rem');
   });
 });
@@ -423,7 +451,8 @@ describe('log stream errors', () => {
     vi.mocked(fetchContainers).mockResolvedValue([makeItem('a1', 'nginx')]);
     render(<Containers />);
 
-    expect(await screen.findByText('Logs')).toBeInTheDocument();
+    const logsTab = await screen.findByRole('tab', { name: 'Logs' });
+    fireEvent.click(logsTab);
     const sse = h.FakeEventSource.instances.at(-1);
     expect(sse).toBeDefined();
     await act(async () => {

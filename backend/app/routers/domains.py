@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import ipaddress
 import socket
 import ssl
@@ -10,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, Mapping
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models.app import App
 from app.models.setting import Setting
+from app.services.domain_utils import is_local_target, normalize_base_domain, normalize_domain
 from app.services.marketplace_service import sync_caddy_marketplace_routes
 from app.services.setup_service import _repo_root
 
@@ -84,23 +87,11 @@ def _to_bool(value: str | None, default: bool = False) -> bool:
 
 
 def _normalize_domain(value: str | None) -> str | None:
-    if not value:
-        return None
-    domain = value.strip().lower()
-    domain = domain.replace("http://", "").replace("https://", "")
-    domain = domain.split("/", 1)[0]
-    return domain or None
+    return normalize_domain(value)
 
 
 def _is_local_target(host: str) -> bool:
-    if host == "localhost":
-        return True
-
-    try:
-        ipaddress.ip_address(host)
-        return True
-    except ValueError:
-        return host.endswith((".localhost", ".local", ".internal", ".home.arpa"))
+    return is_local_target(host)
 
 
 def _extract_name(entries: object) -> str | None:
@@ -143,17 +134,33 @@ def _resolve_dns(host: str) -> tuple[bool, list[str], str]:
     return True, addresses, "DNS lookup succeeded"
 
 
-def _fetch_tls_certificate(host: str) -> tuple[Mapping[str, object] | None, str | None]:
+def _fetch_tls_certificate(
+    host: str, *, allow_staging_untrusted: bool = False
+) -> tuple[Mapping[str, object] | None, str | None, bool]:
     context = ssl.create_default_context()
     try:
         with socket.create_connection((host, 443), timeout=3.5) as raw_sock:
             with context.wrap_socket(raw_sock, server_hostname=host) as tls_sock:
                 cert = tls_sock.getpeercert()
                 if isinstance(cert, dict):
-                    return cert, None
-                return None, "No TLS certificate received"
+                    return cert, None, False
+                return None, "No TLS certificate received", False
+    except ssl.SSLCertVerificationError as exc:
+        if allow_staging_untrusted:
+            # Verify that TLS handshake completes with a staging/untrusted cert.
+            unverified = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            unverified.check_hostname = False
+            unverified.verify_mode = ssl.CERT_NONE
+            try:
+                with socket.create_connection((host, 443), timeout=3.5) as raw_sock:
+                    with unverified.wrap_socket(raw_sock, server_hostname=host) as tls_sock:
+                        if tls_sock.getpeercert(binary_form=True):
+                            return {}, None, True
+            except (TimeoutError, OSError, ssl.SSLError):
+                pass
+        return None, f"TLS probe failed: {exc}", False
     except (TimeoutError, OSError, ssl.SSLError) as exc:
-        return None, f"TLS probe failed: {exc}"
+        return None, f"TLS probe failed: {exc}", False
 
 
 def _parse_not_after(value: object) -> tuple[str | None, int | None]:
@@ -169,7 +176,13 @@ def _parse_not_after(value: object) -> tuple[str | None, int | None]:
     return expiry.isoformat(), delta_days
 
 
-def _probe_route_ssl(host: str, https_enabled: bool, live_checks: bool) -> _RouteProbe:
+def _probe_route_ssl(
+    host: str,
+    https_enabled: bool,
+    live_checks: bool,
+    *,
+    acme_staging: bool = False,
+) -> _RouteProbe:
     if not https_enabled:
         return _RouteProbe(
             dns_resolves=None,
@@ -222,7 +235,9 @@ def _probe_route_ssl(host: str, https_enabled: bool, live_checks: bool) -> _Rout
             check_message=dns_message,
         )
 
-    cert, cert_error = _fetch_tls_certificate(host)
+    cert, cert_error, is_staging_cert = _fetch_tls_certificate(
+        host, allow_staging_untrusted=acme_staging
+    )
     if cert is None:
         return _RouteProbe(
             dns_resolves=True,
@@ -233,6 +248,18 @@ def _probe_route_ssl(host: str, https_enabled: bool, live_checks: bool) -> _Rout
             cert_issuer=None,
             cert_subject=None,
             check_message=cert_error or "TLS probe failed",
+        )
+
+    if is_staging_cert:
+        return _RouteProbe(
+            dns_resolves=True,
+            resolved_ips=resolved_ips,
+            ssl_status="local",
+            cert_expiry=None,
+            cert_days_remaining=None,
+            cert_issuer="Let's Encrypt Staging (untrusted)",
+            cert_subject=f"CN={host}",
+            check_message="ACME staging certificate detected (not publicly trusted by browsers).",
         )
 
     expiry, days_remaining = _parse_not_after(cert.get("notAfter"))
@@ -309,46 +336,55 @@ async def get_domains_overview(
     acme_email = values.get("setup_acme_email")
     acme_staging = _to_bool(values.get("setup_acme_staging"), default=False)
 
-    routes: list[DomainRouteStatus] = []
+    route_specs: list[tuple[str, Literal["dashboard", "marketplace"], str, str | None]] = []
     if domain:
-        root_probe = _probe_route_ssl(domain, https_enabled=https_enabled, live_checks=live_checks)
-        routes.append(
-            DomainRouteStatus(
-                host=domain,
-                source="dashboard",
-                target="backend:8000",
-                app_name=None,
-                dns_resolves=root_probe.dns_resolves,
-                resolved_ips=root_probe.resolved_ips,
-                ssl_status=root_probe.ssl_status,
-                cert_expiry=root_probe.cert_expiry,
-                cert_days_remaining=root_probe.cert_days_remaining,
-                cert_issuer=root_probe.cert_issuer,
-                cert_subject=root_probe.cert_subject,
-                check_message=root_probe.check_message,
-            )
-        )
+        route_specs.append((domain, "dashboard", "backend:8000", None))
 
-        apps = await db.execute(select(App.app_name, App.host_port).order_by(App.app_name.asc()))
-        for app_name, host_port in apps.all():
-            host = f"{app_name}.{domain}"
-            probe = _probe_route_ssl(host, https_enabled=https_enabled, live_checks=live_checks)
-            routes.append(
-                DomainRouteStatus(
-                    host=host,
-                    source="marketplace",
-                    target=f"host.docker.internal:{host_port}",
-                    app_name=app_name,
-                    dns_resolves=probe.dns_resolves,
-                    resolved_ips=probe.resolved_ips,
-                    ssl_status=probe.ssl_status,
-                    cert_expiry=probe.cert_expiry,
-                    cert_days_remaining=probe.cert_days_remaining,
-                    cert_issuer=probe.cert_issuer,
-                    cert_subject=probe.cert_subject,
-                    check_message=probe.check_message,
+        base_domain = normalize_base_domain(domain)
+        if base_domain:
+            apps = await db.execute(select(App.app_name, App.host_port).order_by(App.app_name.asc()))
+            for app_name, host_port in apps.all():
+                route_specs.append(
+                    (
+                        f"{app_name}.{base_domain}",
+                        "marketplace",
+                        f"host.docker.internal:{host_port}",
+                        app_name,
+                    )
                 )
+
+    semaphore = asyncio.Semaphore(6)
+
+    async def _probe_one(host: str) -> _RouteProbe:
+        async with semaphore:
+            return await asyncio.to_thread(
+                _probe_route_ssl,
+                host,
+                https_enabled=https_enabled,
+                live_checks=live_checks,
+                acme_staging=acme_staging,
             )
+
+    probes = await asyncio.gather(*(_probe_one(spec[0]) for spec in route_specs))
+    routes = [
+        DomainRouteStatus(
+            host=host,
+            source=source,
+            target=target,
+            app_name=app_name,
+            dns_resolves=probe.dns_resolves,
+            resolved_ips=probe.resolved_ips,
+            ssl_status=probe.ssl_status,
+            cert_expiry=probe.cert_expiry,
+            cert_days_remaining=probe.cert_days_remaining,
+            cert_issuer=probe.cert_issuer,
+            cert_subject=probe.cert_subject,
+            check_message=probe.check_message,
+        )
+        for (host, source, target, app_name), probe in zip(route_specs, probes, strict=True)
+    ]
+
+    caddy_runtime = await asyncio.to_thread(_read_caddy_runtime)
 
     return DomainsOverviewResponse(
         configured=domain is not None,
@@ -357,7 +393,7 @@ async def get_domains_overview(
         acme_email=acme_email,
         acme_staging=acme_staging,
         routes=routes,
-        caddy_runtime=_read_caddy_runtime(),
+        caddy_runtime=caddy_runtime,
     )
 
 
@@ -366,10 +402,20 @@ async def sync_domain_routes(db: AsyncSession = Depends(get_db)) -> dict[str, st
     """Force-sync marketplace domain routes into Caddy include configuration."""
     values = await _load_setup_values(db)
     domain = _normalize_domain(values.get("setup_domain"))
+    https_enabled = _to_bool(values.get("setup_https_enabled"), default=True)
 
     rows = await db.execute(select(App.app_name, App.host_port))
     apps = [(name, port) for name, port in rows.all()]
-    message = sync_caddy_marketplace_routes(apps, domain)
+
+    def _run_sync() -> str:
+        sig = inspect.signature(sync_caddy_marketplace_routes)
+        if "https_enabled" in sig.parameters:
+            return sync_caddy_marketplace_routes(apps, domain, https_enabled=https_enabled)
+        return sync_caddy_marketplace_routes(apps, domain)
+
+    message = await asyncio.to_thread(_run_sync)
+    if message.startswith("Caddy reload failed:"):
+        raise HTTPException(status_code=502, detail=message)
 
     return {
         "status": "ok",

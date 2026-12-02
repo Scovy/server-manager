@@ -25,7 +25,6 @@
   font-size: var(--text-sm);
 }
 
-/* Stale banner keeps its Retry on the same line when there is room. */
 .containers-stale {
   display: flex;
   flex-wrap: wrap;
@@ -44,7 +43,6 @@
   gap: 6px;
 }
 
-/* Flat, fully bordered rows — selection reads as tint + border, never a glow. */
 .containers-list__item {
   width: 100%;
   text-align: left;
@@ -95,12 +93,18 @@
   font-size: var(--text-xs);
 }
 
-/* Long image names and 64-char ids must stay inside the box on narrow screens. */
 .containers-list__meta span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.containers-detail__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
 }
 
 .containers-detail__actions {
@@ -109,27 +113,99 @@
   gap: var(--space-sm);
 }
 
-/* Logs and Compose share the detail panel's width on desktop. */
-.containers-detail__split {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-lg);
-  align-items: start;
+/* ── Detail Tabs ───────────────────────────────────── */
+.containers-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  border-bottom: 1px solid var(--color-border);
 }
 
-.containers-detail__split > div {
-  min-width: 0;
+.containers-tab {
+  appearance: none;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: var(--space-sm) var(--space-md);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  margin-bottom: -1px;
+  transition: color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.containers-tab:hover {
+  color: var(--color-text-primary);
+}
+
+.containers-tab.is-active {
+  color: var(--color-accent);
+  border-bottom-color: var(--color-accent);
+}
+
+/* ── Overview Tab ──────────────────────────────────── */
+.containers-overview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+
+.containers-overview__lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-lg);
+}
+
+.containers-overview__items {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: var(--space-sm);
+}
+
+.containers-overview__items li {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  padding: 4px 8px;
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  overflow-wrap: anywhere;
+}
+
+.containers-overview__mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+/* ── Logs Tab ──────────────────────────────────────── */
+.containers-logs-panel {
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
 }
 
-/* Live output panes sit on the direction's petrol ink until the token set
-   exposes it; the compose editor above them stays a light working surface. */
+.containers-logs-panel__bar,
+.containers-terminal-panel__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.containers-logs-panel__actions {
+  display: flex;
+  gap: var(--space-xs);
+}
+
 .containers-terminal {
-  height: 320px;
-  min-height: 320px;
-  max-height: 320px;
+  height: 420px;
+  min-height: 280px;
+  max-height: 520px;
   max-width: 100%;
   overflow: auto;
   white-space: pre;
@@ -137,8 +213,8 @@
   word-break: normal;
   border: 1px solid var(--color-border);
   border-radius: 2px;
-  background: #12343d;
-  color: #eaf0f2;
+  background: var(--color-rail);
+  color: var(--color-rail-ink);
   padding: var(--space-sm);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -151,18 +227,46 @@
   font-size: var(--text-xs);
 }
 
+/* ── Config Tab (Compose + .env) ───────────────────── */
+.containers-config-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+
+.containers-config-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.containers-config-section__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.containers-config-section__head .ops-subhead {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.containers-config-section__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
 .containers-detail__path {
   color: var(--color-text-muted);
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
   margin: 0;
   overflow-wrap: anywhere;
 }
 
-/* Compose editor working surface: theme="light" under the light scheme and
-   the bundled one-dark theme under [data-theme="dark"] (see Containers.tsx);
-   chrome colors come from the shared tokens either way. Height is capped via
-   the component's maxHeight prop; long files scroll inside the focusable
-   editor content. */
 .containers-editor-cm {
   border: 1px solid var(--color-border);
   border-radius: 2px;
@@ -197,7 +301,6 @@
   border-left-color: var(--color-accent);
 }
 
-/* .env editor grid (form controls, not tabular data). */
 .containers-env-table {
   border: 1px solid var(--color-border);
   border-radius: 2px;
@@ -207,7 +310,7 @@
 .containers-env-table__head,
 .containers-env-table__row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 150px;
   gap: var(--space-sm);
   padding: var(--space-sm);
   align-items: center;
@@ -239,17 +342,25 @@
   font-size: var(--text-sm);
 }
 
+/* ── Terminal Tab ──────────────────────────────────── */
+.containers-terminal-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.containers-terminal-panel__select {
+  width: auto;
+  min-width: 7rem;
+  padding: 4px 8px;
+}
+
 .exec-terminal {
-  min-height: 260px;
+  min-height: 320px;
   border: 1px solid var(--color-border);
   border-radius: 2px;
   overflow: hidden;
-}
-
-@media (min-width: 1100px) {
-  .containers-detail__split {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
+  background: var(--color-rail);
 }
 
 @media (max-width: 1100px) {
@@ -258,14 +369,10 @@
   }
 
   .containers-terminal {
-    height: 260px;
-    min-height: 260px;
-    max-height: 260px;
+    height: 300px;
   }
 }
 
-/* Phones (down to 320px): stale banner stacks, terminal shrinks,
-   env rows lose the header and wrap actions to a second line. */
 @media (max-width: 560px) {
   .containers-stale {
     align-items: flex-start;
@@ -273,9 +380,7 @@
   }
 
   .containers-terminal {
-    height: 200px;
-    min-height: 200px;
-    max-height: 200px;
+    height: 220px;
   }
 
   .containers-env-table__head {

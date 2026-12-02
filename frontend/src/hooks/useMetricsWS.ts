@@ -58,6 +58,7 @@ let sharedCurrent: MetricsSnapshot | null = null;
 let sharedCurrentTs: number | null = null;
 let sharedHistory: ChartPoint[] = [];
 let sharedStatus: WSStatus = 'connecting';
+let idleClosed = false;
 
 function getState(): MetricsState {
   return {
@@ -139,7 +140,8 @@ async function connectSocket(): Promise<void> {
     return;
   }
   ws = nextSocket;
-  sharedStatus = sharedCurrent ? 'reconnecting' : 'connecting';
+  sharedStatus = sharedCurrent && !idleClosed ? 'reconnecting' : 'connecting';
+  idleClosed = false;
   notifyListeners();
 
   nextSocket.onopen = () => {
@@ -193,6 +195,8 @@ function scheduleIdleClose(): void {
     idleCloseTimer = null;
     if (listeners.size > 0) return;
     closeSocket();
+    retryMs = INITIAL_RETRY_MS;
+    idleClosed = true;
     sharedStatus = 'connecting';
   }, IDLE_CLOSE_DELAY_MS);
 }
@@ -200,11 +204,31 @@ function scheduleIdleClose(): void {
 window.addEventListener(SESSION_ENDED, () => {
   clearIdleCloseTimer();
   closeSocket();
+  retryMs = INITIAL_RETRY_MS;
+  idleClosed = false;
   sharedHistory = [];
   sharedCurrent = null;
   sharedCurrentTs = null;
   sharedStatus = 'connecting';
   notifyListeners();
+});
+
+window.addEventListener('online', () => {
+  if (listeners.size > 0 && (!ws || ws.readyState !== WebSocket.OPEN)) {
+    retryMs = INITIAL_RETRY_MS;
+    void connectSocket();
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (
+    document.visibilityState === 'visible' &&
+    listeners.size > 0 &&
+    (!ws || ws.readyState !== WebSocket.OPEN)
+  ) {
+    retryMs = INITIAL_RETRY_MS;
+    void connectSocket();
+  }
 });
 
 export function useMetricsWS(): UseMetricsWSResult {

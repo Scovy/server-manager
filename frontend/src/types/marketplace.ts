@@ -29,6 +29,7 @@ export interface MarketplaceDeployResult {
   template_id: string;
   app_name: string;
   host_port: number;
+  app_url?: string;
   app_dir: string;
   compose_path: string;
   output: string;

@@ -5,6 +5,7 @@
  * and break the line instead of bridging gaps.
  */
 
+import { memo } from 'react';
 import {
   Area,
   AreaChart,
@@ -33,7 +34,7 @@ interface MetricChartProps {
   ticks: number[];
 }
 
-export default function MetricChart({
+function MetricChart({
   title,
   data,
   color,
@@ -43,7 +44,11 @@ export default function MetricChart({
 }: MetricChartProps) {
   const { dict, locale, formatNumber } = useI18n();
   const formatMinute = (ts: number) =>
-    new Date(ts).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+    new Date(ts).toLocaleTimeString(locale, {
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
 
   return (
     <article className="card metric-chart">
@@ -106,3 +111,5 @@ export default function MetricChart({
     </article>
   );
 }
+
+export default memo(MetricChart);

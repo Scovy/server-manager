@@ -61,12 +61,14 @@ async def _record_metrics(
                 config = await load_alert_config(session)
                 session.add(row)
                 await session.commit()
-            await alerts.evaluate(snapshot, config)
-            logger.debug(
-                "Metrics snapshot saved: cpu=%.1f%% ram=%.1f%%",
-                snapshot.cpu_percent,
-                snapshot.ram_percent,
-            )
+        # Deliver outbound webhooks outside the maintenance gate so a slow
+        # webhook cannot block backup restores with 409 MaintenanceBusy.
+        await alerts.evaluate(snapshot, config)
+        logger.debug(
+            "Metrics snapshot saved: cpu=%.1f%% ram=%.1f%%",
+            snapshot.cpu_percent,
+            snapshot.ram_percent,
+        )
     except MaintenanceBusy:
         return
     except Exception as e:

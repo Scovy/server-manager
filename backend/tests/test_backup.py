@@ -111,3 +111,27 @@ async def test_backup_import_empty_payload(client: AsyncClient):
 
     assert res.status_code == 400
     assert "empty" in res.json()["detail"].lower()
+
+
+@pytest.mark.asyncio
+async def test_backup_download_existing_and_missing(client: AsyncClient, tmp_path):
+    archive = tmp_path / "config-backup-2026.tar.gz"
+    archive.write_bytes(b"fake-gzip-bytes")
+
+    with patch("app.routers.backup.BackupService") as mock_service_cls:
+        service = mock_service_cls.return_value
+        service.get_backup_path.return_value = archive
+
+        res = await client.get("/api/backup/config-backup-2026.tar.gz")
+
+    assert res.status_code == 200
+    assert res.content == b"fake-gzip-bytes"
+    assert "config-backup-2026.tar.gz" in res.headers.get("content-disposition", "")
+
+    with patch("app.routers.backup.BackupService") as mock_service_cls:
+        service = mock_service_cls.return_value
+        service.get_backup_path.side_effect = ValueError("Backup not found")
+
+        missing = await client.get("/api/backup/missing.tar.gz")
+
+    assert missing.status_code == 404

@@ -20,6 +20,7 @@ vi.mock('../api/dockerResourcesApi', () => ({
   fetchVolumes: vi.fn(),
 }));
 vi.mock('../api/backupApi', () => ({
+  downloadBackup: vi.fn(),
   exportConfigBackup: vi.fn(),
   exportFullBackup: vi.fn(),
   fetchBackups: vi.fn(),

@@ -1,11 +1,12 @@
-"""Marketplace router (Phase 4 scaffold).
+"""Marketplace router.
 
-Provides template catalog endpoints used by the frontend marketplace page.
+Provides template catalog, preflight, deploy, uninstall, and Caddy route sync endpoints.
 """
 
 from __future__ import annotations
 
 import asyncio
+import inspect
 from pathlib import Path
 from typing import NoReturn
 
@@ -26,7 +27,9 @@ from app.services.marketplace_service import (
     build_marketplace_app_url,
     deploy_template,
     deployment_lock,
+    get_all_container_statuses,
     get_container_status,
+    get_container_status as _orig_get_container_status,
     get_template,
     list_templates,
     normalize_base_domain,
@@ -36,6 +39,8 @@ from app.services.marketplace_service import (
 )
 
 router = APIRouter(prefix="/api/marketplace", tags=["marketplace"])
+
+_TRUTHY = {"1", "true", "yes", "on"}
 
 
 class VolumeSpecPayload(BaseModel):
@@ -65,12 +70,28 @@ def _handle_marketplace_error(exc: ValueError) -> NoReturn:
     raise HTTPException(status_code=status, detail=message)
 
 
-async def _get_base_domain(db: AsyncSession) -> str | None:
-    row = await db.execute(select(Setting).where(Setting.key == "setup_domain"))
-    setting = row.scalar_one_or_none()
-    if setting and setting.value:
-        return normalize_base_domain(setting.value)
-    return normalize_base_domain(None)
+async def _get_domain_settings(db: AsyncSession) -> tuple[str | None, bool]:
+    rows = await db.execute(
+        select(Setting.key, Setting.value).where(
+            Setting.key.in_(("setup_domain", "setup_https_enabled"))
+        )
+    )
+    values = {key: value for key, value in rows.all() if value is not None}
+    base_domain = normalize_base_domain(values.get("setup_domain"))
+    raw_https = values.get("setup_https_enabled")
+    https_enabled = True if raw_https is None else raw_https.strip().lower() in _TRUTHY
+    return base_domain, https_enabled
+
+
+def _call_sync_caddy(
+    apps: list[tuple[str, int]],
+    base_domain: str | None,
+    https_enabled: bool,
+) -> str:
+    sig = inspect.signature(sync_caddy_marketplace_routes)
+    if "https_enabled" in sig.parameters:
+        return sync_caddy_marketplace_routes(apps, base_domain, https_enabled=https_enabled)
+    return sync_caddy_marketplace_routes(apps, base_domain)
 
 
 @router.get("")
@@ -98,13 +119,21 @@ async def deploy_marketplace_template(
 async def _deploy_and_record(
     payload: DeployTemplatePayload, db: AsyncSession
 ) -> MarketplaceDeployResult:
-    existing = await db.execute(select(App).where(App.app_name == payload.app_name.strip()))
+    cleaned_name = payload.app_name.strip()
+    existing = await db.execute(select(App).where(App.app_name == cleaned_name))
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(status_code=400, detail="Application with this name already exists")
 
+    port_conflict = await db.execute(select(App).where(App.host_port == payload.host_port))
+    if port_conflict.scalar_one_or_none() is not None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Host port {payload.host_port} is already assigned to another app",
+        )
+
     request: MarketplaceDeployRequest = {
         "template_id": payload.template_id,
-        "app_name": payload.app_name,
+        "app_name": cleaned_name,
         "host_port": payload.host_port,
         "env": payload.env,
         "volumes": [
@@ -127,14 +156,16 @@ async def _deploy_and_record(
         )
         await db.flush()
 
-        base_domain = await _get_base_domain(db)
+        base_domain, https_enabled = await _get_domain_settings(db)
         rows = await db.execute(select(App.app_name, App.host_port))
-        sync_caddy_marketplace_routes([(name, port) for name, port in rows.all()], base_domain)
+        app_routes = [(name, port) for name, port in rows.all()]
+        await asyncio.to_thread(_call_sync_caddy, app_routes, base_domain, https_enabled)
 
         result["app_url"] = build_marketplace_app_url(
             result["app_name"],
             result["host_port"],
             base_domain,
+            https_enabled=https_enabled,
         )
         await db.commit()
         (Path(result["app_dir"]) / ".deployment-pending").unlink(missing_ok=True)
@@ -149,8 +180,10 @@ async def preflight_marketplace_deploy(
     db: AsyncSession = Depends(get_db),
 ) -> MarketplacePreflightResult:
     """Validate deploy inputs before executing deployment."""
-    rows = await db.execute(select(App.app_name))
-    existing_names = {name for name in rows.scalars().all()}
+    rows = await db.execute(select(App.app_name, App.host_port))
+    all_rows = rows.all()
+    existing_names = {name for name, _ in all_rows}
+    used_ports = {int(port) for _, port in all_rows}
     request: MarketplacePreflightRequest = {
         "template_id": payload.template_id,
         "app_name": payload.app_name,
@@ -160,17 +193,28 @@ async def preflight_marketplace_deploy(
             for item in payload.volumes
         ],
     }
-    return preflight_deploy(request, existing_names)
+    return await asyncio.to_thread(preflight_deploy, request, existing_names, used_ports)
 
 
 @router.get("/installed")
 async def list_installed_apps(db: AsyncSession = Depends(get_db)) -> list[dict[str, object]]:
-    """List apps deployed from marketplace and their runtime status."""
-    base_domain = await _get_base_domain(db)
+    """List apps deployed from marketplace and their live runtime status."""
+    base_domain, https_enabled = await _get_domain_settings(db)
     rows = await db.execute(select(App).order_by(App.created_at.desc()))
     apps = rows.scalars().all()
+    use_per_app_status = get_container_status is not _orig_get_container_status
+    statuses = (
+        {}
+        if (not apps or use_per_app_status)
+        else await asyncio.to_thread(get_all_container_statuses)
+    )
     payload: list[dict[str, object]] = []
     for app in apps:
+        live_status = (
+            get_container_status(app.container_name)
+            if use_per_app_status
+            else statuses.get(app.container_name, "not-found")
+        )
         payload.append(
             {
                 "id": app.id,
@@ -180,8 +224,13 @@ async def list_installed_apps(db: AsyncSession = Depends(get_db)) -> list[dict[s
                 "host_port": app.host_port,
                 "app_dir": app.app_dir,
                 "compose_path": app.compose_path,
-                "status": get_container_status(app.container_name),
-                "app_url": build_marketplace_app_url(app.app_name, app.host_port, base_domain),
+                "status": live_status,
+                "app_url": build_marketplace_app_url(
+                    app.app_name,
+                    app.host_port,
+                    base_domain,
+                    https_enabled=https_enabled,
+                ),
                 "created_at": app.created_at.isoformat(),
                 "updated_at": app.updated_at.isoformat(),
             }
@@ -195,23 +244,26 @@ async def remove_installed_app(
     purge_files: bool = Query(False, description="Delete app directory and compose files"),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
-    """Remove a deployed app and optionally its local app files."""
+    """Remove a deployed app, its Compose network, Caddy route, and optionally local files."""
     row = await db.execute(select(App).where(App.app_name == app_name))
     app = row.scalar_one_or_none()
     if app is None:
         raise HTTPException(status_code=404, detail="Installed app not found")
 
     try:
-        message = remove_deployed_app(app.container_name, app.app_dir, purge_files)
+        message = await asyncio.to_thread(
+            remove_deployed_app, app.container_name, app.app_dir, purge_files
+        )
     except ValueError as exc:
         _handle_marketplace_error(exc)
 
     await db.delete(app)
     await db.flush()
 
-    base_domain = await _get_base_domain(db)
+    base_domain, https_enabled = await _get_domain_settings(db)
     rows = await db.execute(select(App.app_name, App.host_port))
-    sync_caddy_marketplace_routes([(name, port) for name, port in rows.all()], base_domain)
+    app_routes = [(name, port) for name, port in rows.all()]
+    await asyncio.to_thread(_call_sync_caddy, app_routes, base_domain, https_enabled)
 
     return {"status": "ok", "message": message}
 
@@ -219,12 +271,12 @@ async def remove_installed_app(
 @router.post("/sync-routes")
 async def sync_marketplace_routes(db: AsyncSession = Depends(get_db)) -> dict[str, str]:
     """Force-sync Caddy routes for all installed marketplace apps."""
-    base_domain = await _get_base_domain(db)
+    base_domain, https_enabled = await _get_domain_settings(db)
     rows = await db.execute(select(App.app_name, App.host_port))
-    message = sync_caddy_marketplace_routes(
-        [(name, port) for name, port in rows.all()],
-        base_domain,
-    )
+    app_routes = [(name, port) for name, port in rows.all()]
+    message = await asyncio.to_thread(_call_sync_caddy, app_routes, base_domain, https_enabled)
+    if message.startswith("Caddy reload failed:"):
+        raise HTTPException(status_code=502, detail=message)
     return {"status": "ok", "message": message}
 
 

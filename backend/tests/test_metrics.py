@@ -100,3 +100,15 @@ async def test_metrics_history_empty(client: AsyncClient):
     res = await client.get("/api/metrics/history")
     assert res.status_code == 200
     assert res.json() == []
+
+
+@pytest.mark.asyncio
+async def test_alert_config_rejects_private_ssrf_webhook(client: AsyncClient):
+    """PUT /api/metrics/alerts should reject localhost/metadata webhook URLs."""
+    for bad_url in [
+        "http://127.0.0.1:8000/hook",
+        "http://169.254.169.254/latest/meta-data/",
+        "ftp://example.com/hook",
+    ]:
+        res = await client.put("/api/metrics/alerts", json={"webhook_url": bad_url})
+        assert res.status_code == 400, f"Expected 400 for {bad_url}, got {res.status_code}"

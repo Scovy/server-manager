@@ -25,6 +25,13 @@ def copy_database(source: Path, target: Path) -> None:
         closing(sqlite3.connect(target)) as dst,
     ):
         src.backup(dst)
+        try:
+            dst.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.DatabaseError:
+            pass
+    for suffix in ("-wal", "-shm"):
+        sidecar = Path(f"{target}{suffix}")
+        sidecar.unlink(missing_ok=True)
 
 
 def copy_file(source: Path, target: Path) -> None:

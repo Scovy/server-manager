@@ -50,6 +50,11 @@
   --color-rail-ink: #eef4f6;
   --color-rail-ink-muted: #a9c1c9;
 
+  /* Brand & telemetry series tokens (available everywhere, not just Dashboard) */
+  --dash-petrol: #12343d;
+  --dash-teal: #006961;
+  --dash-marine: #3568a2;
+
   /* Spacing */
   --space-xs: 0.25rem;
   --space-sm: 0.5rem;
@@ -150,6 +155,10 @@
   --color-info-subtle: rgba(133, 179, 227, 0.14);
 
   --color-accent-selection: rgba(69, 181, 170, 0.3);
+
+  --dash-petrol: #12343d;
+  --dash-teal: #45b5aa;
+  --dash-marine: #85b3e3;
 
   /* Shadows stay plain ink offsets, never a halo */
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
@@ -279,6 +288,30 @@ summary:focus-visible {
 .btn-danger:hover {
   background: var(--color-danger-hover);
   box-shadow: var(--shadow-md);
+}
+
+.btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.btn-primary:disabled:hover {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  box-shadow: none;
+}
+
+.btn-secondary:disabled:hover {
+  background: transparent;
+  border-color: var(--color-border);
+  box-shadow: none;
+}
+
+.btn-danger:disabled:hover {
+  background: var(--color-danger);
+  border-color: var(--color-danger);
+  box-shadow: none;
 }
 
 /* Touch targets meet 44px on coarse pointers */

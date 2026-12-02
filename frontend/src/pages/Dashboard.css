@@ -223,7 +223,7 @@
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 960px) {
   .dispatch__grid {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-md);
@@ -233,7 +233,9 @@
     border-left: none;
     padding-left: 0;
   }
+}
 
+@media (max-width: 640px) {
   .dashboard__readings {
     grid-template-columns: minmax(0, 1fr);
   }
